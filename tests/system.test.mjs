@@ -127,7 +127,7 @@ test('reads the observed AVEC report envelope and paginates until report.hasMore
     error=>error instanceof AvecError&&error.message.includes('falha interna')&&!error.message.includes('private SQL'));
 });
 
-test('custom Clickmassa base is used for login, channels, templates and channel send URL',async()=>{
+test('configured messaging API base is used for login, channels, templates and channel send URL',async()=>{
   const base='https://api.example.test/platform';
   const calls=[];
   const catalog=await readCatalog({baseUrl:base+'/',email:'user@example.test',password:'fake',fetchImpl:async(url)=>{
@@ -165,9 +165,9 @@ test('integration failures identify HTTP status without exposing credentials or 
   await assert.rejects(fetchReportPage({code:'0004',token:secret,fetchImpl:async()=>{
     return Response.json({Result:[]});
   }}),error=>error instanceof AvecError&&error.status===null&&error.message.includes('HasMore'));
-  await assert.rejects(readCatalog({email:'user@example.test',password:secret,fetchImpl:async(url,options)=>{
-    assert.equal(options.headers.Origin,'https://cs.clickmassa.com.br');
-    assert.equal(options.headers.Referer,'https://cs.clickmassa.com.br/');
+  await assert.rejects(readCatalog({baseUrl:'https://api.example.test',email:'user@example.test',password:secret,fetchImpl:async(url,options)=>{
+    assert.equal(options.headers.Origin,undefined);
+    assert.equal(options.headers.Referer,undefined);
     assert.deepEqual(JSON.parse(options.body),{email:'user@example.test',password:secret,captchaToken:''});
     return new Response('response contains '+secret,{status:401});
   }}),error=>error instanceof ProviderError&&error.status===401&&error.message.includes('autenticação')&&!error.message.includes(secret));
@@ -199,6 +199,9 @@ test('master setup, catalog sync, test send, idempotency, queue acknowledgement 
   try{
     const master={id:randomUUID(),master:true};
     const unit=await f.app.route(master,'POST','/units',{name:'Test unit',slug:'test'});
+    const unconfigured=await f.app.route(master,'GET','/units/'+unit.id+'/integration',{});
+    assert.equal(unconfigured.base_url,'');
+    await assert.rejects(f.app.route(master,'POST','/units/'+unit.id+'/catalog',{email:'test@example.test',password:'fake'}),/API de mensagens/);
     await f.app.route(master,'POST','/units/'+unit.id+'/catalog',{base_url:'https://api.custom.test',email:'test@example.test',password:'fake'});
     for(let i=0;i<50;i++){
       if((await f.db.select('fs_units',{id:'eq.'+unit.id}))[0].sync_state==='ready')break;
@@ -209,9 +212,13 @@ test('master setup, catalog sync, test send, idempotency, queue acknowledgement 
     assert.equal(info.templates.length,1);
     assert.equal(info.base_url,'https://api.custom.test');
     assert.equal(info.reader,'avec-report-envelope-v2');
-    assert.equal(info.diagnostics.at(0).provider,'Clickmassa');
+    assert.equal(info.diagnostics.at(0).provider,'Plataforma de mensagens');
     assert.equal(info.diagnostics.at(0).channels,2);
     assert(!JSON.stringify(info).includes('"password"'));
+    await f.db.insert('fs_events',{unit_id:unit.id,event:'diagnostic',state:'error',
+      detail:JSON.stringify({provider:'Clickmassa',message:'Clickmassa: listar canais (HTTP 403).'})});
+    const historical=await f.app.route(master,'GET','/units/'+unit.id+'/integration',{});
+    assert.equal(historical.diagnostics.find(entry=>entry.state==='error').message,'Plataforma de mensagens: listar canais (HTTP 403).');
     const channel=info.channels.find(c=>c.type==='waba'),template=info.templates[0];
     const claims=Buffer.from(JSON.stringify({tenantId:10,sessionId:1,channelType:'waba',exp:Date.now()/1000+3600})).toString('base64url');
     await f.app.route(master,'POST','/units/'+unit.id+'/sender',{channel_id:channel.id,
@@ -302,6 +309,8 @@ test('simulation reviews recipients, requires confirmation and queues selected e
   try{
     const user={master:true};
     const unit=(await f.db.insert('fs_units',{name:'Simulação',slug:'simulacao',catalog_tenant:'10'}))[0];
+    await f.db.insert('fs_credentials',{unit_id:unit.id,kind:'catalog',
+      encrypted:secretBox('private-test-key').encrypt({baseUrl:'https://api.example.test'})});
     await f.db.rpc('fs_catalog_commit',{p_unit:unit.id,...Object.fromEntries(
       Object.entries(await f.catalog()).filter(([key])=>key!=='tenantId').map(([key,value])=>['p_'+key,value])),
       p_tenant:'10'});
@@ -309,7 +318,7 @@ test('simulation reviews recipients, requires confirmation and queues selected e
     const template=(await f.db.select('fs_templates',{unit_id:'eq.'+unit.id}))[0];
     const claims=Buffer.from(JSON.stringify({tenantId:10,sessionId:1,channelType:'waba',exp:Date.now()/1000+3600})).toString('base64url');
     await f.app.route(user,'POST','/units/'+unit.id+'/sender',{channel_id:channel.id,enabled:true,
-      url:'https://suporteapi.clickmassa.com.br/v1/api/external/00000000-0000-0000-0000-000000000001',
+      url:'https://api.example.test/v1/api/external/00000000-0000-0000-0000-000000000001',
       token:'fake.'+claims+'.signature'});
     const contact=(await f.db.insert('fs_contacts',{unit_id:unit.id,name:'Cliente da simulação',phone:'+5511999990000',consent:true}))[0];
     const service=(await f.db.insert('fs_services',{unit_id:unit.id,name:'Corte'}))[0];
@@ -340,6 +349,8 @@ test('native scheduler delivers one automatic message and preserves idempotency 
   const f=await fixture();
   try{
     const unit=(await f.db.insert('fs_units',{name:'Rotinas',slug:'rotinas',catalog_tenant:'10'}))[0];
+    await f.db.insert('fs_credentials',{unit_id:unit.id,kind:'catalog',
+      encrypted:secretBox('private-test-key').encrypt({baseUrl:'https://api.example.test'})});
     await f.db.rpc('fs_catalog_commit',{p_unit:unit.id,...Object.fromEntries(
       Object.entries(await f.catalog()).filter(([key])=>key!=='tenantId').map(([key,value])=>['p_'+key,value])),
       p_tenant:'10'});
@@ -347,7 +358,7 @@ test('native scheduler delivers one automatic message and preserves idempotency 
     const template=(await f.db.select('fs_templates'))[0];
     const claims=Buffer.from(JSON.stringify({tenantId:10,sessionId:1,channelType:'waba',exp:Date.now()/1000+3600})).toString('base64url');
     await f.app.route({master:true},'POST','/units/'+unit.id+'/sender',{channel_id:channel.id,enabled:true,
-      url:'https://suporteapi.clickmassa.com.br/v1/api/external/00000000-0000-0000-0000-000000000001',
+      url:'https://api.example.test/v1/api/external/00000000-0000-0000-0000-000000000001',
       token:'fake.'+claims+'.signature'});
     const contact=(await f.db.insert('fs_contacts',{unit_id:unit.id,name:'Cliente',phone:'+5511999990000',consent:true}))[0];
     const service=(await f.db.insert('fs_services',{unit_id:unit.id,name:'Corte'}))[0];
@@ -377,6 +388,8 @@ test('HTTP login stores HttpOnly cookie and rejects cross-origin changes',async(
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
   try{
+    const page=await fetch(base);
+    assert.match(page.headers.get('content-security-policy'),/; frame-ancestors 'self';/);
     const login=await fetch(base+'/api/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:base},
       body:JSON.stringify({email:'admin@example.test',password:'temporary-password'})});
     assert.equal(login.status,200);
@@ -390,7 +403,7 @@ test('HTTP login stores HttpOnly cookie and rejects cross-origin changes',async(
   }finally{await new Promise(resolve=>server.close(resolve));await f.pg.close()}
 });
 
-test('ClickMassa embedding allows exact origins and uses a separate partitioned session',async()=>{
+test('plugin embedding allows exact configured origins and uses a separate partitioned session',async()=>{
   const db={
     sessions:new Map(),
     async select(table,query){
@@ -413,7 +426,7 @@ test('ClickMassa embedding allows exact origins and uses a separate partitioned 
     const page=await fetch(base);
     assert.equal(page.status,200);
     assert.equal(page.headers.get('content-security-policy').split('; ').find(value=>value.startsWith('frame-ancestors')),
-      "frame-ancestors 'self' https://cs.clickmassa.com.br https://app2.protoncrm.com.br https://plugin.example.test https://panel.example.test");
+      "frame-ancestors 'self' https://plugin.example.test https://panel.example.test");
     assert.equal(page.headers.get('x-frame-options'),null);
     const login=await fetch(base+'/api/login',{method:'POST',headers:post,
       body:JSON.stringify({email:db.user.email,password:'temporary-password'})});
@@ -423,7 +436,7 @@ test('ClickMassa embedding allows exact origins and uses a separate partitioned 
     const headers={Cookie:cookie.split(';')[0]};
     assert.equal((await fetch(base+'/api/me',{headers})).status,401);
     assert.equal((await fetch(base+'/api/me',{headers:{...headers,...embedded}})).status,200);
-    const crossOrigin=await fetch(base+'/api/logout',{method:'POST',headers:{...headers,...post,Origin:'https://app2.protoncrm.com.br'},body:'{}'});
+    const crossOrigin=await fetch(base+'/api/logout',{method:'POST',headers:{...headers,...post,Origin:'https://panel.example.test'},body:'{}'});
     assert.equal(crossOrigin.status,403);
     const logout=await fetch(base+'/api/logout',{method:'POST',headers:{...headers,...post},body:'{}'});
     assert.equal(logout.status,200);

@@ -26,7 +26,6 @@ const files = new Map([
 ]);
 const cookieName='flowsuite_session';
 const embeddedCookieName='__Host-flowsuite_embedded_session';
-const defaultEmbedOrigins=['https://cs.clickmassa.com.br','https://app2.protoncrm.com.br'];
 
 function frameAncestors(additionalOrigins) {
   const origins=additionalOrigins.split(',').map(value=>value.trim()).filter(Boolean).map(value=>{
@@ -35,7 +34,7 @@ function frameAncestors(additionalOrigins) {
     }
     return new URL(value).origin;
   });
-  return ["'self'",...new Set([...defaultEmbedOrigins,...origins])].join(' ');
+  return ["'self'",...new Set(origins)].join(' ');
 }
 
 export function createAppServer({ db, app, survey, version='rebuild-1', secure=true, embedAllowedOrigins='' }) {

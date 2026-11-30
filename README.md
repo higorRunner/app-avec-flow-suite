@@ -19,16 +19,16 @@ Em **Satisfação**, o botão **Configurar pesquisa CSAT** abre uma rotina para 
 1. No SQL Editor do Supabase, execute **[sql/ATUALIZAR_INTEGRACAO_AVEC.sql](sql/ATUALIZAR_INTEGRACAO_AVEC.sql)**. É uma atualização aditiva, repetível, que preserva contas, unidades, credenciais e configurações. Não execute o script de reinicialização para atualizar.
 2. Nas variáveis privadas do FlowSuite no EasyPanel, configure **PUBLIC_ORIGIN** com a URL pública HTTPS do próprio FlowSuite, sem caminho (por exemplo, https://app-avec-flow-suite.sizrit.easypanel.host). Esse endereço gera os links individuais de avaliação CSAT.
 3. Envie todas as alterações para o repositório e faça Deploy. A versão publicada aparece em /health e no diagnóstico master.
-4. No painel master, confira o token AVEC e as credenciais Clickmassa. Abra a operação da unidade e vá a **Configurações**. Habilite a sincronização AVEC, escolha a frequência e o período de histórico e salve. Tokens de franquia podem informar o ID da unidade AVEC.
+4. No painel master, confira o token AVEC e as credenciais da plataforma de mensagens. Abra a operação da unidade e vá a **Configurações**. Habilite a sincronização AVEC, escolha a frequência e o período de histórico e salve. Tokens de franquia podem informar o ID da unidade AVEC.
 5. Em **Clientes**, revise a disponibilidade para envio. Clientes com telefone válido ficam disponíveis por padrão. Sem telefone válido, continuam no histórico; complete o número antes de enviar. A opção de bloqueio manual é preservada nas importações.
 6. Em **Configurações**, revise os prazos de retorno de cada serviço e cadastre os telefones dos profissionais que autorizam receber avisos. Escolha canal, modelos aprovados e os campos dos avisos de chegada e estoque. Habilite somente os avisos desejados.
 7. Em **Automações**, crie as regras e simule antes de ativar. Para CSAT, use intervalo de um dia e inclua a opção **Link individual da pesquisa de satisfação** em um parâmetro do modelo aprovado. Os clientes respondem por um formulário próprio, com nota de 1 a 5 e comentário. O painel **Satisfação** mostra as últimas 500 pesquisas geradas e suas respostas; notas 4 e 5 são consideradas satisfeitas.
 
 O teste real das 230 consultas está documentado em **[docs/AVEC_ENDPOINTS.md](docs/AVEC_ENDPOINTS.md)**. O explorador em **Relatórios** permite escolher a consulta e preencher filtros sem editar JSON. Profissionais e serviços importados aparecem como seleções nos filtros correspondentes. Consultas financeiras completas exigem perfil gestor ou master.
 
-## Plugin no ClickMassa
+## Plugin na plataforma de atendimento
 
-No plugin, use a URL pública HTTPS do FlowSuite. As origens `https://cs.clickmassa.com.br` e `https://app2.protoncrm.com.br` são autorizadas por padrão. Se o plugin abrir em outro domínio ou em iframes aninhados, adicione as origens HTTPS dos frames que o contêm à variável `EMBED_ALLOWED_ORIGINS` no EasyPanel. Use somente a origem, sem o caminho, e separe múltiplas origens por vírgulas. Faça o deploy após alterar a configuração.
+No plugin, use a URL pública HTTPS do FlowSuite. No EasyPanel, configure `EMBED_ALLOWED_ORIGINS` com a origem HTTPS da plataforma de atendimento do cliente. Se houver iframes aninhados, inclua também a origem de cada frame que contém o plugin. Use somente a origem, sem o caminho, e separe múltiplas origens por vírgulas. Faça o deploy após alterar a configuração.
 
 O plugin usa o login do FlowSuite em uma sessão separada, com cookie particionado por site. Mantenha o HTTPS habilitado e, se houver um iframe com `sandbox`, permita scripts e a preservação da origem do iframe. Se um proxy adicionar outro cabeçalho `Content-Security-Policy` com `frame-ancestors` mais restritivo, ajuste também essa política.
 
@@ -69,11 +69,11 @@ As credenciais de integração são criptografadas com AES-256-GCM. O servidor u
 ## Primeiro uso
 
 1. No painel master, crie a unidade e abra **Integrações**.
-2. Cadastre a **URL base da API Clickmassa**, o e-mail e a senha e clique em **Salvar | importar canais**. O servidor acrescenta as rotas de login, canais e modelos à base cadastrada. A empresa é identificada pelo retorno do login. Canais e modelos são importados e o estado aparece na mesma página.
+2. Cadastre a **URL base da API de mensagens**, o e-mail e a senha e clique em **Salvar | importar canais**. O servidor acrescenta as rotas de login, canais e modelos à base cadastrada. A empresa é identificada pelo retorno do login. Canais e modelos são importados e o estado aparece na mesma página.
 3. Em **Canais de envio**, configure a URL da API externa e o token emitido para cada canal. Uma URL contendo o parâmetro token pode ser colada diretamente. O token será extraído e enviado pelo servidor no header de autorização.
 4. Marque **Liberar envios neste canal** e abra a operação da unidade.
 5. Em **Envios → Envio de teste**, informe um telefone da equipe que autorizou o teste, selecione o canal e revise o conteúdo. No Oficial, use um modelo textual aprovado. No QR Code, preencha a mensagem e, se desejar, uma nota interna.
-6. Em **Relatórios**, confira o protocolo. **Aceita pelo Clickmassa** confirma que a API recebeu a mensagem. Consulte o atendimento do Clickmassa para confirmar a entrega.
+6. Em **Relatórios**, confira o protocolo. **Aceita pela plataforma** confirma que a API recebeu a mensagem. Confira a entrega na plataforma de mensagens.
 7. Cadastre os clientes e a autorização de contato. Em **Serviços e agenda**, registre serviços e atendimentos concluídos. Crie uma automação, simule a elegibilidade e ative a regra no horário desejado.
 8. No painel master, conceda acesso aos usuários da equipe e copie o link da unidade.
 
@@ -88,13 +88,13 @@ O login do FlowSuite é próprio. As senhas são armazenadas com scrypt e salt i
 
 ## Conexões e rotinas
 
-O catálogo Clickmassa sincroniza ao salvar a conta e a cada 15 minutos. Salvar uma credencial mantém a senha antiga quando o campo fica vazio. A senha de catálogo e o token externo de envio são independentes.
+O catálogo de canais e modelos sincroniza ao salvar a conta e a cada 15 minutos. Salvar uma credencial mantém a senha antiga quando o campo fica vazio. A senha de catálogo e o token externo de envio são independentes.
 
 Em **Painel master → Integrações → Diagnóstico das integrações**, acompanhe a versão publicada, a URL consultada, a etapa, o status HTTP e a estrutura reconhecida da resposta. O painel atualiza a cada cinco segundos e permite copiar o diagnóstico. O log AVEC mostra o caminho do relatório, a quantidade de registros e a paginação. Senhas, tokens, valores da resposta e dados dos clientes não entram nesses registros. Os diagnósticos são exclusivos do master, ficam por sete dias no banco e aparecem também nos logs do serviço. A tela consulta as últimas 100 etapas. A estrutura existente de fs_events é suficiente; esta melhoria não exige reset nem novo SQL.
 
-A URL base aceita HTTPS e um endereço público, incluindo um prefixo de caminho quando necessário. As contas já cadastradas mantêm a API anterior como padrão até você alterá-la. Trocar a URL base desativa a liberação dos canais, pausa as regras e ignora os itens ainda na fila dessa unidade para revisão. Configure novamente o envio dos canais antes de reativar as rotinas.
+A URL base aceita HTTPS e um endereço público, incluindo um prefixo de caminho quando necessário. Cadastre a URL da API de mensagens da unidade. Se uma conta antiga estiver sem URL cadastrada, preencha o campo antes de sincronizar ou enviar. Trocar a URL base desativa a liberação dos canais, pausa as regras e ignora os itens ainda na fila dessa unidade para revisão. Configure novamente o envio dos canais antes de reativar as rotinas.
 
-O ID numérico do canal identifica o canal retornado pelo catálogo e é conferido com o campo sessionId do token externo. O envio usa a URL externa completa cadastrada para esse canal, dentro da mesma base da API. O UUID da rota externa precisa ser fornecido pelo Clickmassa.
+O ID numérico do canal identifica o canal retornado pelo catálogo e é conferido com o campo sessionId do token externo. O envio usa a URL externa completa cadastrada para esse canal, dentro da mesma base da API. O UUID da rota externa precisa ser fornecido pela plataforma de mensagens.
 
 O painel master permite validar o token pelo relatório 0004 e configurar campos de importação manual, se necessário. A sincronização completa da operação reconhece automaticamente os contratos de clientes, serviços, agenda, histórico, profissionais e estoque validados nesta coleção.
 
@@ -108,7 +108,7 @@ Use Node.js 24 ou superior. O servidor de produção usa módulos nativos e inic
 
 Para instalar as ferramentas de desenvolvimento, execute **npm install**. Para rodar os testes, execute **npm test**.
 
-Os testes usam PostgreSQL local em WebAssembly e respostas Clickmassa simuladas. Eles verificam o reset SQL, permissões, criptografia, sessões, isolamento entre unidades, importação de catálogo e fila de envio. A validação de integração com contas e telefones reais é feita pelo envio de teste no painel.
+Os testes usam PostgreSQL local em WebAssembly e respostas simuladas da API de mensagens. Eles verificam o reset SQL, permissões, criptografia, sessões, isolamento entre unidades, importação de catálogo e fila de envio. A validação de integração com contas e telefones reais é feita pelo envio de teste no painel.
 
 Para validar a interface localmente com dados simulados, inicie `node tests/browser-server.mjs` em um terminal. Em outro, instale o Playwright com `python -m pip install playwright`, instale o Chromium com `python -m playwright install chromium` e rode `python tests/browser.py`. A suíte usa a porta 8771 por padrão. `FLOWSUITE_TEST_AXE` aceita o caminho para `axe.min.js` e habilita as verificações de acessibilidade.
 

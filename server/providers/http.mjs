@@ -2,8 +2,6 @@ import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
 import { isIP } from 'node:net';
 
-export const DEFAULT_API_BASE = 'https://suporteapi.clickmassa.com.br';
-
 export function publicAddress(address) {
   if (isIP(address) === 4) {
     const [a,b,c] = address.split('.').map(Number);
@@ -23,7 +21,7 @@ export function publicAddress(address) {
 
 function publicUrl(value) {
   let url;
-  try { url = new URL(value); } catch { throw new Error('Informe uma URL HTTPS válida da API Clickmassa.'); }
+  try { url = new URL(value); } catch { throw new Error('Informe uma URL HTTPS válida da API de mensagens.'); }
   const host = url.hostname.replace(/^\[|\]$/g,'');
   if (url.protocol!=='https:' || url.username || url.password || url.hash ||
       host==='localhost' || /\.(localhost|local|internal|lan)$/.test(host) ||
@@ -33,7 +31,7 @@ function publicUrl(value) {
   return url;
 }
 
-export function apiBase(value = DEFAULT_API_BASE) {
+export function apiBase(value) {
   const url = publicUrl(value);
   if (url.search) throw new Error('Informe a URL base da API sem parâmetros.');
   return url.href.replace(/\/+$/,'');
@@ -43,7 +41,7 @@ export function apiEndpoint(base, path) {
   return apiBase(base) + '/' + path;
 }
 
-export function externalEndpoint(value, base = DEFAULT_API_BASE) {
+export function externalEndpoint(value, base) {
   const url = publicUrl(value);
   const root = new URL(apiBase(base));
   const prefix = root.pathname.replace(/\/+$/,'');

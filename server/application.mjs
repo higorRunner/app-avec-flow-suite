@@ -3,7 +3,7 @@ import { appointmentStatuses, routines, ruleTypes, routineMessageContext } from 
 import { randomUUID } from 'node:crypto';
 import { assert, AppError, text, phone, uuid, passwordHash } from './security.mjs';
 import { readCatalog, senderEndpoint, messagePayload, sendMessage, ProviderError } from './providers/clickmassa.mjs';
-import { apiBase, DEFAULT_API_BASE } from './providers/http.mjs';
+import { apiBase } from './providers/http.mjs';
 import { fetchReportAll, fetchReportPage, AvecError, avecBirthday } from './providers/avec.mjs';
 import { syncAvecData, avecConfig } from './avec-sync.mjs';
 import reportCatalog from './providers/avec-catalog.json' with {type:'json'};
@@ -12,7 +12,11 @@ import { candidates } from './routines.mjs';
 import { reportDispatch } from './report-dispatch.mjs';
 
 const eq = value => 'eq.' + value;
-const safeUnit = ({ avec_sample, ...unit }) => ({ ...unit, sample_columns:Object.keys(avec_sample?.[0]||{}) });
+const messagingProvider = 'Plataforma de mensagens';
+const neutralMessage = value => value?.replace(/Clickmassa:/gi, messagingProvider+':')
+  .replace(/no Clickmassa/gi,'na plataforma de mensagens').replace(/\bClickmassa\b/gi,'da plataforma de mensagens');
+const safeUnit = ({ avec_sample, ...unit }) => ({ ...unit, sync_error:neutralMessage(unit.sync_error)??null,
+  sample_columns:Object.keys(avec_sample?.[0]||{}) });
 
 export function application({ db, secrets, catalog = readCatalog, send = sendMessage, report = fetchReportAll,
   version = process.env.GIT_SHA || 'desenvolvimento', survey, pageReport=fetchReportPage }) {
@@ -54,9 +58,10 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
     return {...record,role:membership.role};
   }
   function master(user) { assert(user.master,'Acesso restrito ao painel master.',403); }
-  function recentJobs(id, where={}) {
-    return db.select('fs_jobs',{...where,unit_id:eq(id),select:'id,created_at,kind,phone,status,error,external_id',
+  async function recentJobs(id, where={}) {
+    const jobs=await db.select('fs_jobs',{...where,unit_id:eq(id),select:'id,created_at,kind,phone,status,error,external_id',
       order:'created_at.desc,id.desc',limit:100});
+    return jobs.map(job=>({...job,error:neutralMessage(job.error)??null}));
   }
   async function unitData(unit) {
     const id=unit.id;
@@ -73,7 +78,8 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
       db.select('fs_feedback',{unit_id:eq(id),select:'id,contact_id,appointment_id,score,comment,created_at,answered_at',order:'created_at.desc',limit:500}),
     ]);
     const responses=feedback.filter(row=>row.score!==null);
-    return {unit:safeUnit(unit),channels,templates,contacts,services,appointments,rules,jobs,events,
+    return {unit:safeUnit(unit),channels,templates,contacts,services,appointments,rules,jobs,
+      events:events.map(entry=>({...entry,detail:neutralMessage(entry.detail)??null})),
       products:stock[0]?.payload?.products||[],feedback:{configured:survey?.configured||false,responses,total:responses.length,invited:feedback.length,
         average:responses.length?responses.reduce((sum,row)=>sum+row.score,0)/responses.length:null,
         satisfied:responses.length?100*responses.filter(row=>row.score>=4).length/responses.length:0}};
@@ -85,10 +91,17 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
     const credentials=await db.select('fs_credentials',{unit_id:eq(id),select:'kind'});
     const rows=await db.select('fs_events',{unit_id:eq(id),event:'eq.diagnostic',order:'created_at.desc,id.desc',limit:100});
     const diagnostics=rows.flatMap(row=>{
-      try { return [{id:row.id,created_at:row.created_at,state:row.state,...JSON.parse(row.detail)}]; }
+      try {
+        const detail=JSON.parse(row.detail);
+        if(detail.provider==='Clickmassa'){
+          detail.provider=messagingProvider;
+          detail.message=neutralMessage(detail.message);
+        }
+        return [{id:row.id,created_at:row.created_at,state:row.state,...detail}];
+      }
       catch { return []; }
     });
-    return {unit:safeUnit(unit),email:account?.email||'',base_url:account?.baseUrl||DEFAULT_API_BASE,avec:credentials.some(c=>c.kind==='avec'),
+    return {unit:safeUnit(unit),email:account?.email||'',base_url:account?.baseUrl||'',avec:credentials.some(c=>c.kind==='avec'),
       diagnostics,version,reader:'avec-report-envelope-v2',
       channels:await db.select('fs_channels',{unit_id:eq(id),order:'name'}),
       templates:await db.select('fs_templates',{unit_id:eq(id),order:'name'})};
@@ -96,19 +109,19 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
   async function synchronize(id) {
     if(busy.has(id)) return;
     busy.add(id);
-    const onTrace=trace(id,'Clickmassa');
+    const onTrace=trace(id,messagingProvider);
     try {
       const unit=await one('fs_units',{id:eq(id),active:'eq.true'});
       if(!unit) return;
       const account=await credential(id,'catalog');
-      assert(account,'Cadastre a conta Clickmassa.');
+      assert(account?.baseUrl,'Cadastre a URL base da API de mensagens.');
       await db.update('fs_units',{id:eq(id)},{sync_state:'syncing',sync_error:null});
       const result=await catalog({...account,tenantId:unit.catalog_tenant,onTrace});
       await db.rpc('fs_catalog_commit',{p_unit:id,p_channels:result.channels,p_templates:result.templates,p_tenant:result.tenantId});
       await onTrace({stage:'completed',state:'ok',channels:result.channels.length,templates:result.templates.length});
       await event(id,'catalog','ok',`${result.channels.length} canais e ${result.templates.length} modelos importados.`);
     } catch(error) {
-      const detail=error instanceof ProviderError||error instanceof AppError?error.message:'Confira a conta Clickmassa e o formato do catálogo.';
+      const detail=error instanceof ProviderError||error instanceof AppError?error.message:'Confira a conta da plataforma de mensagens e o formato do catálogo.';
       await onTrace({stage:'failed',state:'error',message:detail});
       await db.update('fs_units',{id:eq(id)},{sync_state:'error',sync_error:detail});
       await event(id,'catalog','error',detail);
@@ -187,7 +200,7 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
     }
     return {channel,template};
   }
-  function validateSender(sender,channel,tenant,baseUrl = DEFAULT_API_BASE) {
+  function validateSender(sender,channel,tenant,baseUrl) {
     senderEndpoint(sender.url,baseUrl);
     let claims;
     try{claims=JSON.parse(Buffer.from(sender.token.split('.')[1],'base64url').toString('utf8'))}
@@ -253,7 +266,8 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
       const sender=await credential(job.unit_id,'sender:'+channel.id);
       assert(sender,'Credencial de envio pendente.');
       const account=await credential(job.unit_id,'catalog');
-      const baseUrl=account?.baseUrl||DEFAULT_API_BASE;
+      const baseUrl=account?.baseUrl;
+      assert(baseUrl,'Cadastre a URL base da API de mensagens.');
       validateSender(sender,channel,unit.catalog_tenant,baseUrl);
       if(job.payload.professional_alert){
         Object.assign(job.payload,await alerts.validate(job,unit));
@@ -291,7 +305,7 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
         error:null,completed_at:new Date().toISOString()};
     } catch(error) {
       outcome=error instanceof ProviderError && error.ambiguous?
-        {status:'processing',error:'Resposta inconclusiva. Confira o protocolo no Clickmassa antes de repetir.'}:
+        {status:'processing',error:'Resposta inconclusiva. Confira o protocolo na plataforma de mensagens antes de repetir.'}:
         {status:error instanceof AppError?'skipped':'failed',
           error:error instanceof AppError||error instanceof ProviderError?error.message:'Confira os dados e os campos desta mensagem.'};
     }
@@ -455,11 +469,11 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
       if(input.email || input.password || input.base_url){
         const email=text(input.email,160).toLowerCase();
         let baseUrl;
-        try { baseUrl=apiBase(input.base_url||previous?.baseUrl||DEFAULT_API_BASE); }
+        try { baseUrl=apiBase(input.base_url||previous?.baseUrl); }
         catch(error) { throw new AppError(error.message); }
-        assert(/^[^@\s]+@[^@\s]+$/.test(email),'Informe o e-mail Clickmassa.');
+        assert(/^[^@\s]+@[^@\s]+$/.test(email),'Informe o e-mail da conta da plataforma de mensagens.');
         assert(input.password || previous?.email===email,'Informe a senha da conta.');
-        const changed=previous&&baseUrl!==apiBase(previous.baseUrl||DEFAULT_API_BASE);
+        const changed=previous&&baseUrl!==previous.baseUrl;
         if(changed){
           await db.update('fs_channels',{unit_id:eq(id)},{enabled:false,configured:false});
           await db.update('fs_jobs',{unit_id:eq(id),status:'eq.queued'},{status:'skipped',error:'A URL da integração foi alterada. Revise o envio.'});
@@ -468,7 +482,7 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
         }
         await saveCredential(id,'catalog',{baseUrl,email,password:input.password||previous.password});
       }
-      assert(await credential(id,'catalog'),'Cadastre a conta Clickmassa.');
+      assert((await credential(id,'catalog'))?.baseUrl,'Cadastre a conta e a URL base da API de mensagens.');
       await db.update('fs_units',{id:eq(id)},{sync_state:'pending',sync_error:null});
       launch(()=>synchronize(id));
       return {pending:true};
@@ -479,7 +493,8 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
       assert(channel,'Canal não encontrado.',404);
       let sender=await credential(id,'sender:'+channel.id);
       const account=await credential(id,'catalog');
-      const baseUrl=account?.baseUrl||DEFAULT_API_BASE;
+      const baseUrl=account?.baseUrl;
+      assert(baseUrl,'Cadastre a URL base da API de mensagens.');
       if(input.url || input.token){
         let url;
         try{url=new URL(input.url)}catch{throw new AppError('Informe uma URL de envio válida.')}

@@ -7,7 +7,7 @@ const root=document.getElementById('app');
 const dialog=document.getElementById('dialog');
 const state={user:null,units:[],unit:null,data:null,integration:null,members:[],page:'home',tab:'connect',menu:false,
   contacts:[],contactPage:0,contactSearch:'',selected:new Set(),sendMode:'test',channel:'',settings:null,avecReport:null,reportCode:'',reportPage:1,jobStatus:'',jobPeriod:0};
-const labels={queued:'Na fila',processing:'Resultado inconclusivo',accepted:'Aceita pelo Clickmassa',sent:'Enviada',delivered:'Entregue',
+const labels={queued:'Na fila',processing:'Resultado inconclusivo',accepted:'Aceita pela plataforma',sent:'Enviada',delivered:'Entregue',
   read:'Lida',failed:'Falha',skipped:'Ignorada',pending:'Solicitado',syncing:'Conectando',ready:'Atualizado',error:'Falha',unconfigured:'Pendente'};
 const typeChoices=Object.entries(routines).map(([key,routine])=>[key,routine.label]);
 const appointmentStatusChoices=Object.entries(appointmentStatusLabels);
@@ -106,12 +106,12 @@ function unitsPage(){
      ${button('Acessos','members','data-id="'+u.id+'"','small')}
      ${button(u.active?'Desativar':'Ativar','unit-active','data-id="'+u.id+'"','small')}
      ${u.active?`<a class="btn small" href="${h(unitLink(u))}">Abrir operação ↗</a>`:''}
-    </div></article>`).join('')}</div>`:`<section class="card">${empty('Crie sua primeira unidade','Depois, conecte o Clickmassa e libere o acesso da equipe.')}</section>`}`;
+    </div></article>`).join('')}</div>`:`<section class="card">${empty('Crie sua primeira unidade','Depois, conecte a plataforma de mensagens e libere o acesso da equipe.')}</section>`}`;
 }
 function integrationStatus(){
   const u=state.integration.unit;
   return `<section class="card stack"><h2>Estado das conexões</h2>
-   <div class="actions between"><span>Catálogo Clickmassa</span>${badge(u.sync_state,u.sync_state==='ready'?'ok':u.sync_state==='error'?'error':'warn')}</div>
+   <div class="actions between"><span>Catálogo de canais e modelos</span>${badge(u.sync_state,u.sync_state==='ready'?'ok':u.sync_state==='error'?'error':'warn')}</div>
    <p class="hint">${u.sync_error?h(u.sync_error):u.synced_at?'Última atualização em '+h(fmt(u.synced_at)):'Salve o login para importar canais e modelos.'}</p>
    <div class="actions between"><span>Consulta AVEC</span>${badge(u.avec_state,u.avec_state==='ready'?'ok':u.avec_state==='error'?'error':'warn')}</div>
    <p class="hint">${h(u.avec_error|| (u.avec_checked_at?'Última consulta em '+fmt(u.avec_checked_at):'Cadastre o token para consultar os clientes.'))}</p>
@@ -155,17 +155,17 @@ function integrationPage(){
   const columns=u.sample_columns||[];
   return `${head(u.name,'Conexões e credenciais desta unidade.',button('← Unidades','back-units','','small'))}
   <div class="integration-layout"><div class="stack">
-   <section class="card stack"><h2>Conta Clickmassa</h2><p class="hint">Use a conta que pode acessar os canais e os modelos da empresa.</p>
+   <section class="card stack"><h2>Plataforma de mensagens</h2><p class="hint">Use a conta que pode acessar os canais e os modelos da empresa.</p>
     <form id="catalog-form" class="stack">
-     ${input('URL base da API Clickmassa','catalog_base_url','url',info.base_url,'required placeholder="https://api.seudominio.com.br" autocomplete="off"')}
+     ${input('URL base da API de mensagens','catalog_base_url','url',info.base_url,'required placeholder="https://api.seudominio.com.br" autocomplete="off"')}
      <p class="hint">Login, canais e modelos usam essa base. Trocar a API pausa as rotinas e exige revisar os canais de envio.</p>
-     ${input('E-mail Clickmassa','catalog_email','email',info.email,'required autocomplete="off"')}
-     ${input('Senha Clickmassa','catalog_password','password','','autocomplete="new-password" '+(!info.email?'required':''))}
+     ${input('E-mail da conta','catalog_email','email',info.email,'required autocomplete="off"')}
+     ${input('Senha da conta','catalog_password','password','','autocomplete="new-password" '+(!info.email?'required':''))}
      ${info.email?'<p class="hint">Preencha a senha apenas para substituir a credencial cadastrada.</p>':''}
      <div class="actions"><button class="btn primary" type="submit">Salvar | Importar canais</button>
       ${info.email?button('Sincronizar agora','sync-now','','small'):''}</div>
     </form>
-    ${u.catalog_tenant?`<p class="hint">Empresa identificada pelo Clickmassa · ${h(u.catalog_tenant)}</p>`:''}
+    ${u.catalog_tenant?`<p class="hint">Empresa identificada pela plataforma · ${h(u.catalog_tenant)}</p>`:''}
    </section>
    <section class="card stack"><h2>Canais de envio</h2>
     ${rows.length?table(['Canal','Tipo','Estado','Ação'],rows):empty('Aguardando canais','Importe o catálogo para configurar o envio de cada canal.')}
@@ -216,14 +216,14 @@ function dashboard(){
 }
 function eventsList(){
   return state.data.events.length?`<div class="event-list">${state.data.events.slice(0,8).map(e=>
-   `<div class="event-row"><div class="actions between"><strong>${e.event==='catalog'?'Clickmassa':'AVEC'}</strong><small>${h(fmt(e.created_at))}</small></div><p class="hint">${h(e.detail)}</p></div>`).join('')}</div>`:empty('Nenhuma atividade registrada','As conexões aparecem aqui após a primeira consulta.');
+   `<div class="event-row"><div class="actions between"><strong>${e.event==='catalog'?'Plataforma de mensagens':'AVEC'}</strong><small>${h(fmt(e.created_at))}</small></div><p class="hint">${h(e.detail)}</p></div>`).join('')}</div>`:empty('Nenhuma atividade registrada','As conexões aparecem aqui após a primeira consulta.');
 }
 function catalogPage(){
   const d=state.data;
   return `${head('Canais e modelos',d.unit.synced_at?'Catálogo atualizado em '+fmt(d.unit.synced_at):'Aguardando sincronização.',button('Atualizar','refresh','','small'))}
    <div class="stack"><section class="card stack"><h2>Canais</h2>${d.channels.length?table(['Canal','Tipo','Estado'],d.channels.map(c=>[
     h(c.name),h(c.type==='waba'?'WhatsApp Oficial':'WhatsApp QR Code'),badge(!c.active?'Desconectado':c.enabled&&c.configured?'Pronto para enviar':'Credencial pendente',c.active&&c.enabled&&c.configured?'ok':'warn'),
-   ])):empty('Nenhum canal importado','Solicite ao administrador a conexão com o Clickmassa.')}</section>
+   ])):empty('Nenhum canal importado','Solicite ao administrador a conexão com a plataforma de mensagens.')}</section>
    <section class="card stack"><h2>Modelos de mensagem</h2>${select('Filtrar pelo canal','catalog-channel',[['','Todos os canais'],...d.channels.filter(c=>c.type==='waba').map(c=>[c.id,c.name])])}
    <div id="model-table">${modelTable()}</div></section></div>`;
 }
@@ -276,7 +276,7 @@ function filteredJobs(){
   return !rows.length&&(status||days)?empty('Nenhum envio neste filtro','Ajuste o período ou o estado da mensagem.'):jobTable(rows);
 }
 function reportsPage(){
-  return `${head('Relatórios de envios','O estado Aceita indica que o Clickmassa recebeu a mensagem. A entrega é confirmada no atendimento.',button('Atualizar','refresh','','small'))}
+  return `${head('Relatórios de envios','O estado Aceita pela plataforma indica que a API recebeu a mensagem. Confira a entrega na plataforma de mensagens.',button('Atualizar','refresh','','small'))}
    <div class="stack"><section class="card stack"><div class="form-grid">${select('Período','jobs-period',[[0,'Todos os registros recentes'],[1,'Últimas 24 horas'],[7,'Últimos 7 dias'],[30,'Últimos 30 dias']],state.jobPeriod)}${select('Estado da mensagem','jobs-status',[['','Todos os estados'],...['queued','processing','accepted','sent','delivered','read','failed','skipped'].map(key=>[key,labels[key]])],state.jobStatus)}</div><div id="report-jobs">${filteredJobs()}</div><p class="hint">Até 100 mensagens recentes. O relatório atualiza automaticamente.</p></section>
    ${canManage()?reportExplorer():''}</div>`;
 }
@@ -592,7 +592,7 @@ async function action(name,btn){
     case 'sender': {
       const channel=state.integration.channels.find(c=>c.id===id);
       openDialog('Envio · '+channel.name,`<form id="sender-form" class="stack" data-channel="${channel.id}">
-       <p class="hint">Cole a URL externa fornecida pelo Clickmassa. O token incluído na URL será extraído e guardado no servidor.</p>
+       <p class="hint">Cole a URL externa fornecida pela plataforma de mensagens. O token incluído na URL será extraído e guardado no servidor.</p>
        ${input('URL de envio','url','url','','autocomplete="off" '+(!channel.configured?'required':''))}
        ${input('Token de envio (quando separado da URL)','token','password','','autocomplete="new-password"')}
        ${channel.configured?'<p class="hint">Credencial cadastrada. Deixe os campos vazios para manter.</p>':''}

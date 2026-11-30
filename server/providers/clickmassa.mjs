@@ -1,4 +1,4 @@
-import { apiBase, apiEndpoint, externalEndpoint, publicFetch, DEFAULT_API_BASE } from './http.mjs';
+import { apiBase, apiEndpoint, externalEndpoint, publicFetch } from './http.mjs';
 import { responseShape, diagnosticUrl } from '../diagnostics.mjs';
 const channelId = /^[1-9]\d*$/;
 
@@ -10,7 +10,7 @@ export class ProviderError extends Error {
       403: 'A API negou acesso a esta operação.',
       429: 'O limite de chamadas foi atingido. Aguarde antes de tentar novamente.',
     };
-    super(`Clickmassa: ${operation}${status ? ' (HTTP '+status+')' : ''}. ${reason || descriptions[status] || (status >= 500 ? 'O serviço do fornecedor está indisponível.' : 'A resposta não pôde ser confirmada.')}`);
+    super(`Plataforma de mensagens: ${operation}${status ? ' (HTTP '+status+')' : ''}. ${reason || descriptions[status] || (status >= 500 ? 'O serviço do fornecedor está indisponível.' : 'A resposta não pôde ser confirmada.')}`);
     this.status = status;
     this.ambiguous = ambiguous;
   }
@@ -19,11 +19,7 @@ export class ProviderError extends Error {
 export const senderEndpoint = externalEndpoint;
 
 async function call(url, { operation, token, body, fetchImpl = publicFetch, onTrace }) {
-  const headers = {
-    Accept: 'application/json',
-    Origin: 'https://cs.clickmassa.com.br',
-    Referer: 'https://cs.clickmassa.com.br/',
-  };
+  const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body) headers['Content-Type'] = 'application/json';
   let response;
@@ -80,7 +76,7 @@ function normalizeTemplate(item, channel) {
   };
 }
 
-export async function readCatalog({ email, password, tenantId, baseUrl = DEFAULT_API_BASE, fetchImpl = publicFetch, onTrace }) {
+export async function readCatalog({ email, password, tenantId, baseUrl, fetchImpl = publicFetch, onTrace }) {
   const base = apiBase(baseUrl);
   const login = await call(apiEndpoint(base,'auth/login/'), {
     operation: 'autenticação do catálogo', body: { email, password, captchaToken: '' }, fetchImpl,onTrace,
@@ -160,7 +156,7 @@ export function messagePayload(job) {
   return { ...common, templateId: job.provider_template_id, params };
 }
 
-export async function sendMessage({ url, token, baseUrl = DEFAULT_API_BASE }, body, fetchImpl = publicFetch) {
+export async function sendMessage({ url, token, baseUrl }, body, fetchImpl = publicFetch) {
   const result = await call(senderEndpoint(url,baseUrl), { operation: 'enviar mensagem', token, body, fetchImpl });
   if (typeof result?.message?.id !== 'string' || !result.message.id.trim()) {
     throw new ProviderError('envio sem confirmação de recebimento', null, true);

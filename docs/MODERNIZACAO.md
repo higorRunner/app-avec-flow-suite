@@ -2,7 +2,7 @@
 
 ## Auditoria inicial
 
-O produto usa Node.js 24 sem bundler, HTML renderizado por módulos ES no navegador, PostgreSQL via API privada do Supabase e um executor de fila no mesmo processo HTTP. Os conectores versionados são AVEC e Clickmassa. O canal Oficial chega ao WhatsApp pelo Clickmassa. O checkout não contém configuração de n8n ou integração direta com a Meta.
+O produto usa Node.js 24 sem bundler, HTML renderizado por módulos ES no navegador, PostgreSQL via API privada do Supabase e um executor de fila no mesmo processo HTTP. O sistema integra o AVEC e a API de mensagens configurada por unidade. A API de mensagens conecta o canal Oficial ao WhatsApp. O checkout não contém configuração de n8n ou integração direta com a Meta.
 
 - `public/app.js` concentra operações, renderização, navegação e eventos. `report-composer.js` já isola a revisão de relatórios, mas mantém seu próprio seletor e seus campos. O fluxo manual compartilha parte da renderização com as rotinas. Os avisos usam um terceiro caminho.
 - `server/application.mjs` verifica sessão, vínculo e papel e usa `deliveryConfig` para verificar canal, modelo e unidade. As listas de variáveis são replicadas na interface e em três fluxos da API.
@@ -54,7 +54,7 @@ Para comparar a fila, instale as dependências em ambos os checkouts e rode `nod
 - A API usa a sessão, o vínculo com a unidade e o perfil para decidir o acesso. A projeção da operação exclui identificadores externos de canais e modelos, telefone e e-mail da lista auxiliar de contatos e telefones dos profissionais. A configuração de avisos continua acessível ao gestor. O histórico de envios exclui o conteúdo da mensagem e os campos usados para preenchê-la.
 - A lista de destinatários e o envio manual exigem consentimento e ausência de bloqueio. A regressão de isolamento cobre histórico, operação geral, acesso às configurações e tentativa de escrita por perfil de consulta.
 - A suíte verifica revogação dos papéis públicos do Supabase no esquema, cookies HttpOnly, rejeição de origem externa nas escritas, sigilo dos diagnósticos, criptografia, isolamento de unidades e deduplicação. Os testes HTTP e de navegador usam integrações simuladas e o banco local.
-- A auditoria do checkout cobre AVEC e Clickmassa. A configuração efetiva de TLS, proxy, limites distribuídos de login, credenciais, eventuais fluxos n8n e permissões Meta fica fora do que o repositório local consegue comprovar. A confirmação de entrega final pelo provedor continua dependendo de seu contrato e de validação em homologação.
+- A auditoria do checkout cobre o AVEC e a integração de mensagens. A configuração efetiva de TLS, proxy, limites distribuídos de login, credenciais, eventuais fluxos n8n e permissões Meta fica fora do que o repositório local consegue comprovar. A confirmação de entrega final pelo provedor continua dependendo de seu contrato e de validação em homologação.
 
 ## Validação e limites
 

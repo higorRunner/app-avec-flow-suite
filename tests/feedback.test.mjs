@@ -64,6 +64,8 @@ test('next-day CSAT runs through the scheduler, public answer and isolated dashb
     const app=application({db:f.db,secrets:secretBox('end-to-end-credentials'),catalog:f.catalog,survey,
       send:async(sender,payload)=>{sent.push(payload);return {status:'processing',externalId:'csat-provider-message'}}});
     const [unit]=await f.db.insert('fs_units',{name:'CSAT end-to-end',slug:'csat-end-to-end',catalog_tenant:'10'});
+    await f.db.insert('fs_credentials',{unit_id:unit.id,kind:'catalog',
+      encrypted:secretBox('end-to-end-credentials').encrypt({baseUrl:'https://api.example.test'})});
     const catalog=await f.catalog();
     await f.db.rpc('fs_catalog_commit',{p_unit:unit.id,p_channels:catalog.channels,p_templates:catalog.templates,p_tenant:catalog.tenantId});
     const channel=(await f.db.select('fs_channels',{unit_id:'eq.'+unit.id,type:'eq.waba'}))[0];
@@ -73,7 +75,7 @@ test('next-day CSAT runs through the scheduler, public answer and isolated dashb
     const master={master:true};
     const path='/units/'+unit.id;
     await app.route(master,'POST',path+'/sender',{channel_id:channel.id,enabled:true,
-      url:'https://suporteapi.clickmassa.com.br/v1/api/external/00000000-0000-0000-0000-000000000001',token:'fake.'+claims+'.signature'});
+      url:'https://api.example.test/v1/api/external/00000000-0000-0000-0000-000000000001',token:'fake.'+claims+'.signature'});
     const [contact]=await f.db.insert('fs_contacts',{unit_id:unit.id,name:'Cliente do teste CSAT',phone:'+5511999990010',consent:true});
     const [service]=await f.db.insert('fs_services',{unit_id:unit.id,name:'Serviço concluído'});
     const yesterday=new Date(Date.now()-86400000).toISOString();
