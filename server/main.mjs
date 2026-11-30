@@ -25,11 +25,23 @@ const files = new Map([
   ['/logo.webp',['logo.webp','image/webp']],
 ]);
 const cookieName='flowsuite_session';
+const embeddedCookieName='__Host-flowsuite_embedded_session';
+const defaultEmbedOrigins=['https://cs.clickmassa.com.br','https://app2.protoncrm.com.br'];
 
-export function createAppServer({ db, app, survey, version='rebuild-1', secure=true }) {
+function frameAncestors(additionalOrigins) {
+  const origins=additionalOrigins.split(',').map(value=>value.trim()).filter(Boolean).map(value=>{
+    if(!/^https:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(value)){
+      throw new Error('EMBED_ALLOWED_ORIGINS deve conter origens HTTPS exatas, separadas por vírgulas.');
+    }
+    return new URL(value).origin;
+  });
+  return ["'self'",...new Set([...defaultEmbedOrigins,...origins])].join(' ');
+}
+
+export function createAppServer({ db, app, survey, version='rebuild-1', secure=true, embedAllowedOrigins='' }) {
   let readiness={ok:false,message:'Verificando o banco.'};
   const attempts=new Map();
-  const cookie=(token,age)=>`${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${secure?'; Secure':''}`;
+  const ancestors=frameAncestors(embedAllowedOrigins);
   async function health() {
     try {
       await db.select('fs_runtime',{limit:1});
@@ -47,10 +59,9 @@ export function createAppServer({ db, app, survey, version='rebuild-1', secure=t
     }
     try{return JSON.parse(Buffer.concat(chunks).toString()||'{}')}catch{throw new AppError('Solicitação inválida.')}
   }
-  async function session(req) {
-    const encoded=req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);
-    if(!encoded || !/^[a-zA-Z0-9_-]{43}$/.test(encoded)) return null;
-    const rows=await db.select('fs_sessions',{token_hash:'eq.'+digest(encoded),expires_at:'gt.'+new Date().toISOString(),limit:1});
+  async function session(token) {
+    if(!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return null;
+    const rows=await db.select('fs_sessions',{token_hash:'eq.'+digest(token),expires_at:'gt.'+new Date().toISOString(),limit:1});
     if(!rows[0]) return null;
     const users=await db.select('fs_users',{id:'eq.'+rows[0].user_id,active:'eq.true',limit:1});
     return users[0]||null;
@@ -59,7 +70,7 @@ export function createAppServer({ db, app, survey, version='rebuild-1', secure=t
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'self' https://cs.clickmassa.com.br; form-action 'self'");
+    res.setHeader('Content-Security-Policy',`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors ${ancestors}; form-action 'self'`);
     res.setHeader('Cache-Control','no-store');
     if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000');
     const json=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data))};
@@ -91,6 +102,9 @@ export function createAppServer({ db, app, survey, version='rebuild-1', secure=t
         assert(['GET','POST'].includes(req.method),'Método inválido.',405);
         json(200,req.method==='GET'?await survey.inspect(token):await survey.answer(token,input));return;
       }
+      const embedded=secure && req.headers['x-flowsuite-embedded']==='1';
+      const name=embedded?embeddedCookieName:cookieName;
+      const cookie=(token,age)=>`${name}=${token}; HttpOnly; Path=/; Max-Age=${age}; ${embedded?'SameSite=None; Secure; Partitioned':secure?'SameSite=Strict; Secure':'SameSite=Strict'}`;
       if(url.pathname==='/api/login'&&req.method==='POST'){
         const email=text(input.email,160).toLowerCase();
         const key=req.socket.remoteAddress+'|'+email;
@@ -113,15 +127,15 @@ export function createAppServer({ db, app, survey, version='rebuild-1', secure=t
         res.setHeader('Set-Cookie',cookie(token,age));
         json(200,{ok:true});return;
       }
-      const user=await session(req);
+      const token=req.headers.cookie?.split(';').map(value=>value.trim()).find(value=>value.startsWith(name+'='))?.slice(name.length+1);
+      const user=await session(token);
       assert(user,'Entre na sua conta para continuar.',401);
       if(url.pathname==='/api/me'&&req.method==='GET'){
         const {id,email,name,master,must_change_password}=user;
         json(200,{id,email,name,master,must_change_password,version});return;
       }
       if(url.pathname==='/api/logout'&&req.method==='POST'){
-        const token=req.headers.cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);
-        if(token)await db.remove('fs_sessions',{token_hash:'eq.'+digest(token)});
+        await db.remove('fs_sessions',{token_hash:'eq.'+digest(token)});
         res.setHeader('Set-Cookie',cookie('',0));
         json(200,{ok:true});return;
       }
@@ -144,7 +158,8 @@ export async function start(env=process.env) {
   const db=database({url,key});
   const survey=feedback({db,secret:env.APP_SECRET||key,publicOrigin:env.PUBLIC_ORIGIN});
   const app=application({db,secrets:secretBox(env.APP_SECRET||key),version:env.GIT_SHA||'rebuild-1',survey});
-  const {server,health}=createAppServer({db,app,survey,secure:env.COOKIE_SECURE!=='false',version:env.GIT_SHA||'rebuild-1'});
+  const {server,health}=createAppServer({db,app,survey,secure:env.COOKIE_SECURE!=='false',
+    version:env.GIT_SHA||'rebuild-1',embedAllowedOrigins:env.EMBED_ALLOWED_ORIGINS});
   const state=await health();
   if(!state.ok) throw new Error(state.message);
   const masters=await db.select('fs_users',{master:'eq.true',limit:1});

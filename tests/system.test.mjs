@@ -389,3 +389,45 @@ test('HTTP login stores HttpOnly cookie and rejects cross-origin changes',async(
     assert.equal(csrf.status,403);
   }finally{await new Promise(resolve=>server.close(resolve));await f.pg.close()}
 });
+
+test('ClickMassa embedding allows exact origins and uses a separate partitioned session',async()=>{
+  const db={
+    sessions:new Map(),
+    async select(table,query){
+      if(table==='fs_users')return [this.user];
+      const row=this.sessions.get(query.token_hash.slice(3));
+      return row?[row]:[];
+    },
+    async insert(table,row){this.sessions.set(row.token_hash,row)},
+    async remove(table,query){this.sessions.delete(query.token_hash.slice(3))},
+  };
+  db.user={id:'user',email:'admin@example.test',password_hash:await passwordHash('temporary-password')};
+  assert.throws(()=>createAppServer({db,embedAllowedOrigins:'https://*.example.test'}),/EMBED_ALLOWED_ORIGINS/);
+  const {server}=createAppServer({db,embedAllowedOrigins:'https://plugin.example.test, https://panel.example.test/'});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base='http://127.0.0.1:'+server.address().port;
+  const origin=base.replace('http:','https:');
+  const embedded={'X-FlowSuite-Embedded':'1'};
+  const post={'Content-Type':'application/json',Origin:origin,...embedded};
+  try{
+    const page=await fetch(base);
+    assert.equal(page.status,200);
+    assert.equal(page.headers.get('content-security-policy').split('; ').find(value=>value.startsWith('frame-ancestors')),
+      "frame-ancestors 'self' https://cs.clickmassa.com.br https://app2.protoncrm.com.br https://plugin.example.test https://panel.example.test");
+    assert.equal(page.headers.get('x-frame-options'),null);
+    const login=await fetch(base+'/api/login',{method:'POST',headers:post,
+      body:JSON.stringify({email:db.user.email,password:'temporary-password'})});
+    assert.equal(login.status,200);
+    const cookie=login.headers.get('set-cookie');
+    assert.match(cookie,/^__Host-flowsuite_embedded_session=[\w-]+; HttpOnly; Path=\/; Max-Age=28800; SameSite=None; Secure; Partitioned$/);
+    const headers={Cookie:cookie.split(';')[0]};
+    assert.equal((await fetch(base+'/api/me',{headers})).status,401);
+    assert.equal((await fetch(base+'/api/me',{headers:{...headers,...embedded}})).status,200);
+    const crossOrigin=await fetch(base+'/api/logout',{method:'POST',headers:{...headers,...post,Origin:'https://app2.protoncrm.com.br'},body:'{}'});
+    assert.equal(crossOrigin.status,403);
+    const logout=await fetch(base+'/api/logout',{method:'POST',headers:{...headers,...post},body:'{}'});
+    assert.equal(logout.status,200);
+    assert.match(logout.headers.get('set-cookie'),/^__Host-flowsuite_embedded_session=; .*Max-Age=0; SameSite=None; Secure; Partitioned$/);
+    assert.equal((await fetch(base+'/api/me',{headers:{...headers,...embedded}})).status,401);
+  }finally{await new Promise(resolve=>server.close(resolve))}
+});

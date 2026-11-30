@@ -26,6 +26,12 @@ Em **Satisfação**, o botão **Configurar pesquisa CSAT** abre uma rotina para 
 
 O teste real das 230 consultas está documentado em **[docs/AVEC_ENDPOINTS.md](docs/AVEC_ENDPOINTS.md)**. O explorador em **Relatórios** permite escolher a consulta e preencher filtros sem editar JSON. Profissionais e serviços importados aparecem como seleções nos filtros correspondentes. Consultas financeiras completas exigem perfil gestor ou master.
 
+## Plugin no ClickMassa
+
+No plugin, use a URL pública HTTPS do FlowSuite. As origens `https://cs.clickmassa.com.br` e `https://app2.protoncrm.com.br` são autorizadas por padrão. Se o plugin abrir em outro domínio ou em iframes aninhados, adicione as origens HTTPS dos frames que o contêm à variável `EMBED_ALLOWED_ORIGINS` no EasyPanel. Use somente a origem, sem o caminho, e separe múltiplas origens por vírgulas. Faça o deploy após alterar a configuração.
+
+O plugin usa o login do FlowSuite em uma sessão separada, com cookie particionado por site. Mantenha o HTTPS habilitado e, se houver um iframe com `sandbox`, permita scripts e a preservação da origem do iframe. Se um proxy adicionar outro cabeçalho `Content-Security-Policy` com `frame-ancestors` mais restritivo, ajuste também essa política.
+
 ## Dados AVEC e funcionamento das rotinas
 
 A sincronização consulta os relatórios 0004 (clientes), 0033 (serviços e retorno), 0229 (profissionais), 0155 (agenda com ID real, horário e estado), 0186 (itens de comandas finalizadas) e 0046 (produtos abaixo do mínimo). A frequência padrão é de 15 minutos, configurável entre 5 minutos e uma hora pela interface. O histórico padrão é de 90 dias e a agenda futura de 30 dias. Amplie o histórico para abranger os intervalos desejados das regras.
