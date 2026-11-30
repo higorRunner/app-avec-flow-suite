@@ -5,6 +5,7 @@ import { appointmentStatusLabels, defaultAppointmentStatuses, routines, routineM
 import { reportComposer } from './report-composer.js';
 const root=document.getElementById('app');
 const dialog=document.getElementById('dialog');
+const mobileLayout=matchMedia('(max-width: 780px)');
 const state={user:null,units:[],unit:null,data:null,integration:null,members:[],page:'home',tab:'connect',menu:false,
   contacts:[],contactPage:0,contactSearch:'',selected:new Set(),sendMode:'test',channel:'',settings:null,avecReport:null,reportCode:'',reportPage:1,jobStatus:'',jobPeriod:0};
 const labels={queued:'Na fila',processing:'Resultado inconclusivo',accepted:'Aceita pela plataforma',sent:'Enviada',delivered:'Entregue',
@@ -57,12 +58,26 @@ function navigation(){
     ['contacts','Clientes','♙'],['catalog','Canais e modelos','▤'],['services','Serviços e agenda','◷'],
     ['feedback','Satisfação','☆'],['inventory','Estoque','▧'],['reports','Relatórios','▥'],...(canManage()?[['settings','Configurações','⚙']]:[])];
 }
+function setMenu(open){
+  const sidebar=document.getElementById('sidebar');
+  const toggle=document.querySelector('.menu-toggle');
+  if(!sidebar||!toggle)return;
+  state.menu=open&&mobileLayout.matches;
+  sidebar.classList.toggle('open',state.menu);
+  document.querySelector('.scrim').hidden=!state.menu;
+  toggle.setAttribute('aria-expanded',String(state.menu));
+  document.querySelector('.workspace').inert=state.menu;
+  document.querySelector('.skip-link').inert=state.menu;
+  const current=sidebar.querySelector('[aria-current="page"]')||sidebar.querySelector('.nav-link');
+  (state.menu||!mobileLayout.matches?current:toggle)?.focus();
+}
+mobileLayout.addEventListener('change',()=>{if(state.menu)setMenu(false)});
 function render(){
   const master=state.user.master&&!state.unit;
   root.innerHTML=`<a class="skip-link" href="#main">Pular para o conteúdo</a><div class="layout ${master?'master-mode':'operation-mode'}">
-   <button class="scrim" data-action="menu" aria-label="Fechar menu" ${state.menu?'':'hidden'}></button>
+   <button class="scrim" type="button" data-action="menu" tabindex="-1" aria-hidden="true" hidden></button>
    <aside class="sidebar ${state.menu?'open':''}" id="sidebar">
-    <div class="brand">${brandLogo}</div>
+    <div class="brand">${brandLogo}${button('✕','menu','aria-label="Fechar menu"','menu-close small ghost')}</div>
     <div><p class="sidebar-caption">${master?'Administração master':'Operação da unidade'}</p>
      <nav aria-label="${master?'Administração':'Operação'}">${navigation().map(([id,title,icon])=>
       `<button class="nav-link ${state.page===id?'active':''}" data-page="${id}" ${state.page===id?'aria-current="page"':''}><span class="nav-icon" aria-hidden="true">${icon}</span>${title}</button>`).join('')}</nav></div>
@@ -72,7 +87,7 @@ function render(){
      ${button('Minha senha','password','','ghost')}${button('Sair','logout','','ghost')}
     </div>
    </aside>
-   <div><header class="topbar"><div class="actions">${button('☰','menu','aria-label="Menu" aria-controls="sidebar" aria-expanded="'+state.menu+'"','menu-toggle small')}
+   <div class="workspace"><header class="topbar"><div class="topbar-title">${button('☰','menu','aria-label="Menu" aria-controls="sidebar" aria-expanded="false"','menu-toggle small')}
     <strong>${master?'Painel master':h(state.unit?.name||'Acesso da equipe')}</strong></div>
     <span class="hint"><span class="status-dot"></span>Servidor integrado</span></header>
     <main class="content" id="main" tabindex="-1">${content()}</main>
@@ -543,15 +558,11 @@ async function action(name,btn){
   const id=btn.dataset.id;
   switch(name){
     case 'menu':
-      state.menu=!state.menu;
-      document.querySelector('.sidebar').classList.toggle('open',state.menu);
-      document.querySelector('.scrim').hidden=!state.menu;
-      document.querySelector('.menu-toggle').setAttribute('aria-expanded',String(state.menu));
-      return;
+      setMenu(!state.menu);return;
     case 'logout':
       await api('/logout','POST',{});location.href='/';return;
     case 'password':
-      state.user.must_change_password=true;renderPassword();return;
+      state.menu=false;state.user.must_change_password=true;renderPassword();return;
     case 'close-dialog':
       dialog.close();return;
     case 'new-unit':
@@ -812,6 +823,7 @@ root.addEventListener('click',async e=>{
         if(settings)state.settings=settings;
       }
       state.page=destination;state.menu=false;render();
+      window.scrollTo(0,0);
       const heading=document.querySelector('#main h1');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true})}
       return;
     }
@@ -830,9 +842,7 @@ root.addEventListener('click',async e=>{
 });
 document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||!state.menu||document.querySelector('dialog[open]'))return;
-  const toggle=document.querySelector('.menu-toggle');
-  toggle?.click();
-  toggle?.focus();
+  setMenu(false);
 });
 dialog.addEventListener('click',async e=>{
   const btn=e.target.closest('[data-action]');

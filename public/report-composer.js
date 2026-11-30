@@ -7,13 +7,13 @@ export function reportComposer({api,h,select,button,table,openDialog,unitPath,ch
   function renderRows(next){
     if(report?.snapshot_id!==next.snapshot_id){selected.clear();request=null;review=null}
     report=next;
-    if(!report.snapshot_id)return table(report.columns,report.rows.map(row=>report.columns.map(key=>h(row[key]??'—'))));
+    if(!report.snapshot_id)return table(report.columns,report.rows.map(row=>report.columns.map(key=>h(row[key]??'—'))),{wide:true});
     return `<div class="selection-toolbar"><div><strong id="report-selection-count">${selected.size} itens selecionados</strong><p class="hint">Selecione até 100 itens desta página para preparar mensagens.</p></div>
       <div class="actions">${button('Selecionar até 100','report-select','','small')}${button('Limpar','report-clear','','small')}${button('Preparar envio','report-compose','','primary')}</div></div>`+
       table(['Selecionar',...report.columns],report.rows.map((row,index)=>[
         `<input class="row-check" type="checkbox" data-report-index="${index}" aria-label="Selecionar item ${index+1}" ${selected.has(index)?'checked':''}>`,
         ...report.columns.map(key=>h(row[key]===null||row[key]===undefined?'—':typeof row[key]==='object'?'Conteúdo composto':row[key])),
-      ]));
+      ]),{wide:true,selectable:true});
   }
   function repaintSelection(){
     document.querySelectorAll('[data-report-index]').forEach(el=>{
@@ -35,7 +35,7 @@ export function reportComposer({api,h,select,button,table,openDialog,unitPath,ch
       <p class="hint">O ID é procurado nos clientes sincronizados desta unidade. O sistema confere se ID e telefone correspondem. Bloqueios manuais são respeitados.</p>
       ${select('Canal Oficial','report-channel',[['','Selecione'],...available.map(c=>[c.id,c.name])],saved?.channel_id,'required')}
       <div id="report-message"></div>
-      <div class="actions">${button('Cancelar','close-dialog','','ghost')}<button class="btn primary" type="submit">Revisar destinatários e mensagens</button></div></form>`);
+      <div class="actions dialog-footer">${button('Cancelar','close-dialog','','ghost')}<button class="btn primary" type="submit">Revisar destinatários e mensagens</button></div></form>`);
     const form=document.getElementById('report-compose-form');
     mountMessageConfig(form.querySelector('#report-message'),{label:'Modelo da mensagem',models,context:()=>'report',
       channel:form.elements['report-channel'],value:{templateId:saved?.template_id,mapping:saved?.mapping||{},params:[]},
@@ -51,7 +51,7 @@ export function reportComposer({api,h,select,button,table,openDialog,unitPath,ch
         <p class="hint">${h(row.phone||'Sem telefone')} · Item ${row.index+1}${row.new_contact?' · Novo destinatário':''}</p>
         ${row.reason?`<p class="alert error">${h(row.reason)}</p>`:messageBubble(interpolateMessage(review.body,key=>row.params[Number(key)-1]))}</article>`).join('')}</div>
       <label class="check"><input type="checkbox" name="confirm" required>Revisei os números, os dados e as mensagens e confirmo a autorização dos destinatários.</label>
-      <div class="actions">${button('Voltar à montagem','report-compose','','ghost')}<button class="btn primary" type="submit" ${review.blocked||!review.ready?'disabled':''}>Confirmar envio de ${review.ready} mensagem(ns)</button></div></form>`);
+      <div class="actions dialog-footer">${button('Voltar à montagem','report-compose','','ghost')}<button class="btn primary" type="submit" ${review.blocked||!review.ready?'disabled':''}>Confirmar envio de ${review.ready} mensagem(ns)</button></div></form>`);
   }
   async function action(name,btn){
     if(name==='report-select'){selected=new Set(report.rows.slice(0,100).map((_,i)=>i));repaintSelection();return true}
