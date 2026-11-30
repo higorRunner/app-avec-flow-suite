@@ -1,7 +1,7 @@
 import { mountMessageConfig, readMessageConfig } from './message-picker.js';
 import { messageBubble } from './ui.js';
 import { interpolateMessage } from './message-contract.js';
-export function reportComposer({api,h,select,button,table,openDialog,unitPath,channels,models,onSent,toast}){
+export function reportComposer({api,h,select,button,table,openDialog,unitPath,channels,models,isTextChannel,channelChoices,onSent,toast}){
   let report=null,selected=new Set(),request=null,review=null;
   const valueLabel=key=>key.replaceAll('_',' ');
   function renderRows(next){
@@ -23,8 +23,8 @@ export function reportComposer({api,h,select,button,table,openDialog,unitPath,ch
   }
   function compose(){
     if(!selected.size)throw Error('Selecione os itens do relatório antes de preparar o envio.');
-    const available=channels().filter(c=>c.type==='waba');
-    if(!available.length)throw Error('Configure um canal Oficial antes de preparar mensagens por relatório.');
+    const available=channels();
+    if(!available.length)throw Error('Conecte um canal de WhatsApp e libere os envios antes de preparar mensagens por relatório.');
     const saved=request?.snapshot_id===report.snapshot_id?request:null;
     const phoneColumn=saved?.phone_column??(['celular','telefone','cliente_tel','cel_cli','phone'].find(key=>report.columns.includes(key))||'');
     const idColumn=saved?.id_column??(['salao_cliente_id','cliente_id',...(report.code==='0004'?['id']:[])].find(key=>report.columns.includes(key))||'');
@@ -33,12 +33,12 @@ export function reportComposer({api,h,select,button,table,openDialog,unitPath,ch
       <div class="form-grid">${select('Coluna de telefone ou celular','report-phone',[['','Usar o cadastro pelo ID'],...report.columns.map(key=>[key,valueLabel(key)])],phoneColumn)}
       ${select('Coluna do ID do cliente AVEC','report-id',[['','Identificar pelo telefone'],...report.columns.map(key=>[key,valueLabel(key)])],idColumn)}</div>
       <p class="hint">O ID é procurado nos clientes sincronizados desta unidade. O sistema confere se ID e telefone correspondem. Bloqueios manuais são respeitados.</p>
-      ${select('Canal Oficial','report-channel',[['','Selecione'],...available.map(c=>[c.id,c.name])],saved?.channel_id,'required')}
+      ${select('Canal de envio','report-channel',[['','Selecione'],...channelChoices(available)],saved?.channel_id||(available.length===1?available[0].id:''),'required')}
       <div id="report-message"></div>
       <div class="actions dialog-footer">${button('Cancelar','close-dialog','','ghost')}<button class="btn primary" type="submit">Revisar destinatários e mensagens</button></div></form>`);
     const form=document.getElementById('report-compose-form');
     mountMessageConfig(form.querySelector('#report-message'),{label:'Modelo da mensagem',models,context:()=>'report',
-      channel:form.elements['report-channel'],value:{templateId:saved?.template_id,mapping:saved?.mapping||{},params:[]},
+      channel:form.elements['report-channel'],isTextChannel,value:{templateId:saved?.template_id,body:saved?.body,mapping:saved?.mapping||{},params:[]},
       reportColumns:report.columns,
     });
   }
@@ -49,7 +49,7 @@ export function reportComposer({api,h,select,button,table,openDialog,unitPath,ch
       ${duplicate>0?'<p class="alert">Há itens com o mesmo destinatário. Cada item selecionado gera uma mensagem; confira se essa repetição é desejada.</p>':''}
       <div class="message-review-list">${review.rows.map(row=>`<article class="review-item"><div class="actions between"><strong>${h(row.name)}</strong>${button('Remover item','report-remove','data-index="'+row.index+'"','small')}</div>
         <p class="hint">${h(row.phone||'Sem telefone')} · Item ${row.index+1}${row.new_contact?' · Novo destinatário':''}</p>
-        ${row.reason?`<p class="alert error">${h(row.reason)}</p>`:messageBubble(interpolateMessage(review.body,key=>row.params[Number(key)-1]))}</article>`).join('')}</div>
+        ${row.reason?`<p class="alert error">${h(row.reason)}</p>`:messageBubble(row.message??interpolateMessage(review.body,key=>row.params[Number(key)-1]))}</article>`).join('')}</div>
       <label class="check"><input type="checkbox" name="confirm" required>Revisei os números, os dados e as mensagens e confirmo a autorização dos destinatários.</label>
       <div class="actions dialog-footer">${button('Voltar à montagem','report-compose','','ghost')}<button class="btn primary" type="submit" ${review.blocked||!review.ready?'disabled':''}>Confirmar envio de ${review.ready} mensagem(ns)</button></div></form>`);
   }
@@ -67,9 +67,9 @@ export function reportComposer({api,h,select,button,table,openDialog,unitPath,ch
   async function submit(form){
     if(form.id==='report-compose-form'){
       const values=new FormData(form);
-      const {templateId,mapping}=readMessageConfig(form.querySelector('#report-message'));
+      const {templateId,mapping,body}=readMessageConfig(form.querySelector('#report-message'));
       request={snapshot_id:report.snapshot_id,rows:[...selected],phone_column:values.get('report-phone'),id_column:values.get('report-id'),
-        channel_id:values.get('report-channel'),template_id:templateId,mapping};
+        channel_id:values.get('report-channel'),template_id:templateId,mapping,body};
       review=await api(unitPath('report-preview'),'POST',request);renderReview();return true;
     }
     if(form.id==='report-review-form'){

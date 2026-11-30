@@ -1,4 +1,4 @@
-import { validContextMapping, validParameters } from '../public/message-contract.js';
+import { maxTextMessageLength, resolveTextMessage, validContextMapping, validParameters } from '../public/message-contract.js';
 import { appointmentStatuses, routines, ruleTypes, routineMessageContext } from '../public/automation-contract.js';
 import { randomUUID } from 'node:crypto';
 import { assert, AppError, text, phone, uuid, passwordHash } from './security.mjs';
@@ -10,6 +10,7 @@ import reportCatalog from './providers/avec-catalog.json' with {type:'json'};
 import { professionalAlerts } from './alerts.mjs';
 import { candidates } from './routines.mjs';
 import { reportDispatch } from './report-dispatch.mjs';
+import { messageContent } from './message-content.mjs';
 
 const eq = value => 'eq.' + value;
 const messagingProvider = 'Plataforma de mensagens';
@@ -244,7 +245,7 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
       for(const item of matches.slice(0,100)){
         rows.push({channel_id:rule.channel_id,template_id:rule.template_id,contact_id:item.contact.id,rule_id:rule.id,
           phone:item.contact.phone,kind:'automatic',idempotency_key:item.key,
-          payload:{mapping:rule.mapping,rule_armed_at:rule.armed_at,fields:await expand(context,item,rule),
+          payload:{mapping:rule.mapping,text_template:rule.message_body,rule_armed_at:rule.armed_at,fields:await expand(context,item,rule),
             appointment_id:item.event.appointment?.id,appointment_statuses:rule.appointment_statuses}});
       }
       if(rows.length) await db.rpc('fs_enqueue',{p_unit:unit.id,p_rows:rows});
@@ -285,6 +286,7 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
       if(job.rule_id){
         const rule=await one('fs_rules',{id:eq(job.rule_id),unit_id:eq(job.unit_id)});
         assert(rule?.enabled && Date.parse(rule.armed_at)===Date.parse(job.payload.rule_armed_at) && rule.channel_id===job.channel_id && rule.template_id===job.template_id &&
+          (rule.message_body??null)===(job.payload.text_template??null) &&
           JSON.stringify(rule.appointment_statuses)===JSON.stringify(job.payload.appointment_statuses) &&
           Date.parse(rule.armed_at)<=Date.parse(job.created_at),'A regra foi pausada ou alterada.');
         if(['return','inactive','cross_sell'].includes(rule.type)){
@@ -295,9 +297,14 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
             'O cliente já possui um agendamento futuro para esta rotina.');
         }
       }
+      const fields=job.payload.fields||{};
+      if(channel.type==='whatsapp'&&typeof job.payload.text_template==='string'){
+        job.payload.body=resolveTextMessage(job.payload.text_template,key=>Object.hasOwn(fields,key)?fields[key]:undefined);
+        assert(job.payload.body,'A mensagem depende de um campo ausente ou ultrapassa 4.096 caracteres.');
+      }
       const payload=messagePayload({
         id:job.id,phone:job.phone,channel_type:channel.type,provider_template_id:template?.provider_id,
-        variable_keys:template?.variables,fields:job.payload.fields||{},
+        variable_keys:template?.variables,fields,
         test_run:job.kind==='test',payload:{...job.payload,variable_mapping:job.payload.mapping,test_params:job.payload.params},
       });
       const result=await send({...sender,baseUrl},payload);
@@ -394,18 +401,21 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
       if(input.alerts){
         const a=input.alerts;
         const config={arrival_mapping:a.arrival_mapping||{},stock_mapping:a.stock_mapping||{},
+          arrival_body:text(a.arrival_body,maxTextMessageLength),stock_body:text(a.stock_body,maxTextMessageLength),
           stock_cooldown_days:Number(a.stock_cooldown_days??7),armed_at:new Date().toISOString()};
+        const templates={arrival:a.arrival_template_id||null,stock:a.stock_template_id||null};
         assert(Number.isInteger(config.stock_cooldown_days)&&config.stock_cooldown_days>=1&&config.stock_cooldown_days<=365,'Intervalo de estoque inválido.');
         for(const kind of ['arrival','stock'])if(a[kind+'_enabled']){
-          const delivery=await deliveryConfig(id,uuid(a.channel_id),a[kind+'_template_id']);
-          assert(delivery.channel.type==='waba','Os alertas usam modelos do canal Oficial.');
-          assert(validContextMapping(kind,delivery.template.variables,config[kind+'_mapping']),
-            'Preencha os campos do modelo com informações disponíveis para este aviso.');
+          const delivery=await deliveryConfig(id,uuid(a.channel_id),templates[kind]);
+          const content=messageContent(kind,delivery,{body:a[kind+'_body'],mapping:config[kind+'_mapping']});
+          templates[kind]=content.templateId;
+          config[kind+'_body']=content.body;
+          config[kind+'_mapping']=content.mapping;
         }
         // A config revision invalidates queued notifications; avoid historical arrivals on enable.
         await db.upsert('fs_alert_settings',{unit_id:id,arrival_enabled:a.arrival_enabled===true,stock_enabled:a.stock_enabled===true,
           arrival_channel_id:a.channel_id||null,stock_channel_id:a.channel_id||null,
-          arrival_template_id:a.arrival_template_id||null,stock_template_id:a.stock_template_id||null,config},'unit_id');
+          arrival_template_id:templates.arrival,stock_template_id:templates.stock,config},'unit_id');
       }
       return {saved:true};
     }
@@ -631,12 +641,13 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
     }
     if(action==='rules'&&method==='POST'){
       const enabled=input.enabled===true;
-      const {channel,template}=await deliveryConfig(id,uuid(input.channel_id),input.template_id);
-      assert(channel.type==='waba','As rotinas usam modelos do WhatsApp Oficial.');
       assert(ruleTypes.includes(input.type),'Tipo de rotina inválido.');
-      const values={unit_id:id,name:text(input.name,120),type:input.type,channel_id:channel.id,template_id:template.id,
+      const delivery=await deliveryConfig(id,uuid(input.channel_id),input.template_id);
+      const content=messageContent(routineMessageContext(input.type),delivery,input);
+      const values={unit_id:id,name:text(input.name,120),type:input.type,channel_id:delivery.channel.id,
+        template_id:content.templateId,message_body:content.body,
         delay_days:Number(input.delay_days),cooldown_days:Number(input.cooldown_days),send_time:input.send_time,
-        service_id:input.service_id||null,target_service_id:input.target_service_id||null,mapping:input.mapping||{},enabled,
+        service_id:input.service_id||null,target_service_id:input.target_service_id||null,mapping:content.mapping,enabled,
         appointment_statuses:Array.isArray(input.appointment_statuses)?[...new Set(input.appointment_statuses)]:[],
         armed_at:enabled?new Date().toISOString():null};
       assert(values.name&&/^([01]\d|2[0-3]):[0-5]\d$/.test(values.send_time),'Preencha nome e horário.');
@@ -650,8 +661,6 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
         assert(survey?.configured,'Configure PUBLIC_ORIGIN no serviço para enviar avaliações.');
       }
       for(const serviceId of [values.service_id,values.target_service_id]) if(serviceId) assert(await one('fs_services',{unit_id:eq(id),id:eq(uuid(serviceId))}),'Serviço inválido.');
-      assert(validContextMapping(routineMessageContext(values.type),template.variables,values.mapping),
-        values.type==='csat'?'Preencha os campos e inclua o link da avaliação em um campo do modelo CSAT.':'Preencha todos os campos do modelo.');
       if(input.id) return db.update('fs_rules',{id:eq(uuid(input.id)),unit_id:eq(id)},values);
       return db.insert('fs_rules',values);
     }
@@ -688,7 +697,7 @@ export function application({ db, secrets, catalog = readCatalog, send = sendMes
       for(const item of chosen)rows.push({
         channel_id:rule.channel_id,template_id:rule.template_id,contact_id:item.contact.id,rule_id:null,
         phone:item.contact.phone,kind:'manual',idempotency_key:item.key,
-        payload:{mapping:rule.mapping,fields:await expand(context,item,rule),simulation_rule_id:rule.id,
+        payload:{mapping:rule.mapping,text_template:rule.message_body,fields:await expand(context,item,rule),simulation_rule_id:rule.id,
           appointment_id:item.event.appointment?.id,appointment_statuses:rule.appointment_statuses},
       });
       const added=await db.rpc('fs_enqueue',{p_unit:id,p_rows:rows});

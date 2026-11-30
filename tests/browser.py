@@ -168,7 +168,7 @@ with sync_playwright() as p:
     page.get_by_role("navigation").get_by_role("button",name="Configurações",exact=True).click()
     expect(page.get_by_role("heading",name="Configurações da unidade",exact=True)).to_be_visible()
     accessibility(page, "settings")
-    page.get_by_label("Canal dos avisos").select_option(label="Oficial teste")
+    page.get_by_label("Canal dos avisos").select_option(label="Oficial teste · Oficial")
     configure_message("Modelo de chegada","professional.name")
     configure_message("Modelo de estoque baixo","product.name")
     page.get_by_role("button", name="Salvar avisos", exact=False).click()
@@ -208,7 +208,7 @@ with sync_playwright() as p:
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.get_by_label("Selecionar item 1",exact=True).check()
     page.get_by_role("button",name="Preparar envio",exact=True).click()
-    page.get_by_label("Canal Oficial",exact=True).select_option(label="Oficial teste")
+    page.get_by_role("dialog").get_by_label("Canal de envio",exact=True).select_option(label="Oficial teste · Oficial")
     configure_message("Modelo da mensagem","column:valor")
     page.get_by_role("button",name="Revisar destinatários e mensagens",exact=True).click()
     expect(page.get_by_text("Olá 125.5",exact=True)).to_be_visible()
@@ -227,12 +227,12 @@ with sync_playwright() as p:
     for routine in ["birthday","inactive","return","cross_sell"]:
         page.get_by_role("button", name="Nova rotina", exact=False).click()
         page.get_by_label("Quando executar").select_option(routine)
-        page.get_by_label("Canal Oficial").select_option(label="Oficial teste")
+        page.get_by_role("dialog").get_by_label("Canal de envio",exact=True).select_option(label="Oficial teste · Oficial")
         configure_message("Modelo aprovado","customer.name")
         page.get_by_role("button", name="Cancelar", exact=True).click()
     page.get_by_role("button", name="Nova rotina", exact=False).click()
     page.get_by_label("Nome da rotina").fill("Pesquisa de teste")
-    page.get_by_label("Canal Oficial").select_option(label="Oficial teste")
+    page.get_by_role("dialog").get_by_label("Canal de envio",exact=True).select_option(label="Oficial teste · Oficial")
     configure_message("Modelo aprovado","customer.name")
     page.get_by_role("button", name="Salvar rotina").click()
     expect(page.get_by_role("cell", name="Pesquisa de teste")).to_be_visible()
@@ -243,7 +243,7 @@ with sync_playwright() as p:
     page.get_by_label("Nome da rotina").fill("CSAT no dia seguinte")
     page.get_by_label("Quando executar",exact=True).select_option("csat")
     expect(page.get_by_label("Intervalo em dias",exact=True)).to_have_value("1")
-    page.get_by_label("Canal Oficial").select_option(label="Oficial teste")
+    page.get_by_role("dialog").get_by_label("Canal de envio",exact=True).select_option(label="Oficial teste · Oficial")
     page.get_by_label("Quando executar",exact=True).select_option("post_service")
     configure_message("Modelo aprovado","customer.name")
     page.get_by_label("Quando executar",exact=True).select_option("csat")
@@ -283,6 +283,38 @@ with sync_playwright() as p:
     page.get_by_role("navigation").get_by_role("button", name="Visão geral").click()
     expect(page.get_by_role("heading", name="Visão geral")).to_be_visible()
     page.screenshot(path=str(ARTIFACTS/"new-mobile.png"), full_page=True)
+    qr_claims=base64.urlsafe_b64encode(json.dumps(
+        {"tenantId":10,"sessionId":2,"channelType":"whatsapp","exp":int(time.time())+3600}
+    ).encode()).decode().rstrip("=")
+    page.evaluate("""async token => {
+      const units = await (await fetch('/api/units')).json();
+      const unit = units.find(unit => unit.slug === 'unidade-de-teste');
+      const path = '/api/units/' + unit.id;
+      const {channels} = await (await fetch(path + '/integration')).json();
+      async function enable(payload) {
+        const response = await fetch(path + '/sender', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+        });
+        if (!response.ok) throw Error(await response.text());
+      }
+      await enable({channel_id:channels.find(channel => channel.type === 'waba').id, enabled:false});
+      await enable({channel_id:channels.find(channel => channel.type === 'whatsapp').id, enabled:true, token,
+        url:'https://api.custom.test/v1/api/external/00000000-0000-0000-0000-000000000001'});
+    }""", "fake."+qr_claims+".signature")
+    page.reload()
+    page.get_by_role("button", name="Menu", exact=True).click()
+    page.get_by_role("navigation").get_by_role("button", name="Automações").click()
+    page.get_by_role("button", name="Nova rotina", exact=False).click()
+    qr_dialog=page.get_by_role("dialog", name="Nova rotina")
+    expect(qr_dialog.get_by_label("Canal de envio")).to_have_value(re.compile(r"^[a-f0-9-]{36}$"))
+    qr_dialog.get_by_label("Nome da rotina").fill("Rotina somente QR")
+    qr_dialog.get_by_label("Texto da mensagem").fill("Olá, ")
+    qr_dialog.get_by_label("Campo para personalizar").select_option(label="Nome do cliente")
+    qr_dialog.get_by_role("button", name="Inserir campo").click()
+    expect(qr_dialog.get_by_text("Olá, Mariana", exact=True)).to_be_visible()
+    qr_dialog.get_by_role("button", name="Salvar rotina").click()
+    expect(page.get_by_role("cell", name="Rotina somente QR", exact=True)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.get_by_role("button", name="Menu", exact=True).click()
     page.get_by_role("button", name="Sair", exact=True).click()
     expect(page.get_by_role("heading", name="Entre no FlowSuite")).to_be_visible()

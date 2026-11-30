@@ -151,7 +151,8 @@ CREATE TABLE public.fs_rules (
  name text NOT NULL,
  type text NOT NULL CHECK(type IN ('post_service','csat','return','birthday','inactive','cross_sell')),
  channel_id uuid NOT NULL,
- template_id uuid NOT NULL,
+ template_id uuid,
+ message_body text,
  service_id uuid,
  target_service_id uuid,
  delay_days integer NOT NULL DEFAULT 0 CHECK(delay_days BETWEEN 0 AND 3650),
@@ -161,6 +162,10 @@ CREATE TABLE public.fs_rules (
  mapping jsonb NOT NULL DEFAULT '{}' CHECK(jsonb_typeof(mapping)='object'),
  enabled boolean NOT NULL DEFAULT false,
  armed_at timestamptz,
+ CONSTRAINT fs_rules_message_content CHECK(
+   (template_id IS NOT NULL AND message_body IS NULL) OR
+   (template_id IS NULL AND message_body IS NOT NULL AND char_length(btrim(message_body)) BETWEEN 1 AND 4096)
+ ),
  FOREIGN KEY(unit_id,channel_id) REFERENCES public.fs_channels(unit_id,id),
  FOREIGN KEY(unit_id,template_id) REFERENCES public.fs_templates(unit_id,id),
  FOREIGN KEY(unit_id,service_id) REFERENCES public.fs_services(unit_id,id),

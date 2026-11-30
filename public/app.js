@@ -30,8 +30,10 @@ const canSend=()=>state.user.master||['manager','operator'].includes(state.data?
 const unitLink=unit=>location.origin+'/?unidade='+encodeURIComponent(unit.slug);
 const readyChannels=()=>state.data?.channels.filter(c=>c.active&&c.enabled&&c.configured)||[];
 const readyModels=(channel)=>state.data?.templates.filter(t=>t.channel_id===channel&&t.active&&t.supported)||[];
+const isTextChannel=channel=>state.data?.channels.some(c=>c.id===channel&&c.type==='whatsapp');
+const channelChoices=channels=>channels.map(c=>[c.id,c.name+' · '+(c.type==='whatsapp'?'QR Code':'Oficial')]);
 const composer=reportComposer({api,h,select,button,table,openDialog,unitPath,channels:readyChannels,
-  models:readyModels,toast,
+  models:readyModels,isTextChannel,channelChoices,toast,
   onSent:async()=>{state.page='reports';await refreshData();render()}});
 function renderPassword(){
   root.innerHTML=`<main class="auth-form loading"><section class="auth-card stack"><h1>Defina sua senha</h1>
@@ -256,7 +258,7 @@ function sendPage(){
     `<button data-mode="${id}" class="${state.sendMode===id?'active':''}" aria-pressed="${state.sendMode===id}">${label}</button>`).join('')}</div>
    <form id="send-form" class="stack"><div class="grid2">
     <section class="card stack"><h2>Mensagem</h2>
-     ${select('Canal de envio','send-channel',[['','Selecione um canal'],...readyChannels().map(c=>[c.id,c.name+' · '+(c.type==='waba'?'Oficial':'QR Code')])],'','required')}
+     ${select('Canal de envio','send-channel',[['','Selecione um canal'],...channelChoices(readyChannels())],'','required')}
      <div id="send-content" class="stack"><p class="hint">Selecione o canal para preencher a mensagem.</p></div>
     </section><section class="card stack"><h2>${test?'Contato da equipe':'Destinatários'}</h2>
      ${test?`${input('Telefone com DDI','send-phone','tel','','required placeholder="+55 11 99999-0000" autocomplete="off"')}
@@ -354,7 +356,7 @@ function settingsPage(){
   const settings=state.settings;
   if(!settings)return head('Configurações','Carregando configurações da unidade…');
   const u=settings.unit||state.data.unit,c=u.avec_config||{},alerts=settings.alerts||{},professionals=settings.professionals||[];
-  const channels=readyChannels().filter(ch=>ch.type==='waba'),caps=u.avec_summary?.capabilities||{};
+  const channels=readyChannels(),caps=u.avec_summary?.capabilities||{};
   return `${head('Configurações da unidade','Defina a sincronização, os retornos e os avisos da operação.',button('Sincronizar AVEC agora','avec-sync','','primary'))}
    <div class="stack"><form id="avec-settings-form" class="card stack"><h2>Sincronização AVEC</h2>
     <p class="hint">O token é cadastrado pelo administrador master. Os dados são consultados diretamente na AVEC e usados nas rotinas desta unidade.</p>
@@ -367,10 +369,10 @@ function settingsPage(){
     <p class="hint">Clientes com telefone válido ficam disponíveis por padrão. Bloqueios manuais são preservados. A integração respeita o período escolhido.</p>
     <button class="btn primary" type="submit">Salvar sincronização</button></form>
    <section class="card stack"><h2>Avisos aos profissionais</h2>
-    <p class="hint">Cadastre o WhatsApp de cada profissional abaixo. Os avisos usam o canal e os modelos aprovados selecionados aqui.</p>
+    <p class="hint">Cadastre o WhatsApp de cada profissional abaixo. Escolha o canal e configure a mensagem de cada aviso.</p>
     <p class="alert">A chegada depende de o AVEC informar explicitamente que o cliente chegou. Um horário agendado não gera aviso de chegada.${caps.arrival===false?' O relatório atual ainda não disponibilizou esse evento.':''}</p>
     <form id="alerts-settings-form" class="stack">
-     ${select('Canal dos avisos','alert-channel',[['','Selecione o canal'],...channels.map(ch=>[ch.id,ch.name])],alerts.channel_id)}
+     ${select('Canal dos avisos','alert-channel',[['','Selecione o canal'],...channelChoices(channels)],alerts.channel_id||(channels.length===1?channels[0].id:''))}
      <div class="grid2"><div class="stack"><label class="check"><input type="checkbox" name="arrival_enabled" ${alerts.arrival_enabled?'checked':''}>Avisar quando o cliente chegar</label>
       <div id="arrival-message"></div></div>
       <div class="stack"><label class="check"><input type="checkbox" name="stock_enabled" ${alerts.stock_enabled?'checked':''}>Avisar sobre estoque baixo</label>
@@ -443,8 +445,8 @@ function mountAlerts(){
   const alerts=state.settings.alerts||{};
   for(const [kind,label] of [['arrival','Modelo de chegada'],['stock','Modelo de estoque baixo']]){
     mountMessageConfig(form.querySelector('#'+kind+'-message'),{
-      label,channel:form.elements['alert-channel'],models:readyModels,optional:true,context:()=>kind,
-      value:{templateId:alerts[kind+'_template_id'],mapping:alerts[kind+'_mapping']||{},params:[]}
+      label,channel:form.elements['alert-channel'],models:readyModels,isTextChannel,optional:true,context:()=>kind,
+      value:{templateId:alerts[kind+'_template_id'],body:alerts[kind+'_body'],mapping:alerts[kind+'_mapping']||{},params:[]}
     });
   }
 }
@@ -510,7 +512,7 @@ async function membersDialog(){
     ${footer('Conceder acesso')}</form></div>`);
 }
 function ruleDialog(rule={}){
-  const channels=readyChannels().filter(c=>c.type==='waba');
+  const channels=readyChannels();
   const selectedStatuses=Array.isArray(rule.appointment_statuses)?rule.appointment_statuses:defaultAppointmentStatuses;
   openDialog(rule.id?'Editar rotina':'Nova rotina',`<form id="rule-form" class="stack" data-id="${h(rule.id||'')}">
    ${input('Nome da rotina','name','text',rule.name,'required maxlength="120"')}
@@ -525,16 +527,16 @@ function ruleDialog(rule={}){
    </fieldset>
    ${select('Serviço realizado','service_id',[['','Todos os serviços'],...state.data.services.map(s=>[s.id,s.name])],rule.service_id)}
    <div id="target-service">${select('Serviço recomendado','target_service_id',[['','Selecione'],...state.data.services.map(s=>[s.id,s.name])],rule.target_service_id)}</div>
-   ${select('Canal Oficial','rule-channel',[['','Selecione o canal'],...channels.map(c=>[c.id,c.name])],rule.channel_id,'required')}
+   ${select('Canal de envio','rule-channel',[['','Selecione o canal'],...channelChoices(channels)],rule.channel_id||(channels.length===1?channels[0].id:''),'required')}
    <div id="rule-message"></div>
    <label class="check"><input type="checkbox" name="enabled" ${rule.enabled?'checked':''}>Ativar esta rotina</label>
    <p class="hint">A ativação considera os horários de envio a partir de agora. Simule os dados disponíveis após salvar.</p>
    ${footer('Salvar rotina')}</form>`);
   const form=document.getElementById('rule-form');
   mountMessageConfig(form.querySelector('#rule-message'),{
-    label:'Modelo aprovado', channel:form.elements['rule-channel'], models:readyModels,
+    label:'Modelo aprovado', channel:form.elements['rule-channel'], models:readyModels,isTextChannel,
     context:()=>routineMessageContext(form.elements.type.value),
-    value:{templateId:rule.template_id,mapping:rule.mapping||{},params:[]}
+    value:{templateId:rule.template_id,body:rule.message_body,mapping:rule.mapping||{},params:[]}
   });
   updateRuleType();
 }
@@ -684,11 +686,11 @@ async function action(name,btn){
        ${input('Conclusão (preencha se já terminou)','completed_at','datetime-local')}
        <p class="hint">Informe as datas no fuso horário deste navegador. O painel exibe os horários no fuso da unidade.</p>${footer()}</form>`);return;
     case 'new-rule':
-      if(!readyChannels().some(c=>c.type==='waba')){toast('Prepare um canal Oficial com um modelo aprovado.',true);return}
+      if(!readyChannels().length){toast('Conecte um canal de WhatsApp e libere os envios.',true);return}
       ruleDialog();return;
     case 'new-csat':
       if(!state.data.feedback?.configured)throw Error('O administrador precisa configurar o endereço público da pesquisa (PUBLIC_ORIGIN).');
-      if(!readyChannels().some(c=>c.type==='waba'))throw Error('Prepare um canal Oficial com um modelo aprovado para a pesquisa.');
+      if(!readyChannels().length)throw Error('Conecte um canal de WhatsApp e libere os envios para a pesquisa.');
       ruleDialog({name:'Satisfação no dia seguinte',type:'csat',delay_days:1,send_time:'09:00'});return;
     case 'edit-rule':
       ruleDialog(state.data.rules.find(r=>r.id===id));return;
@@ -772,6 +774,7 @@ async function submit(form){
       const stock=readMessageConfig(form.querySelector('#stock-message'),f.has('stock_enabled'));
       await api(unitPath('settings'),'POST',{alerts:{channel_id:data['alert-channel']||null,arrival_enabled:f.has('arrival_enabled'),stock_enabled:f.has('stock_enabled'),
         arrival_template_id:arrival.templateId,stock_template_id:stock.templateId,
+        arrival_body:arrival.body,stock_body:stock.body,
         arrival_mapping:arrival.mapping,stock_mapping:stock.mapping,stock_cooldown_days:Number(data.stock_cooldown_days)}});
       state.settings=await api(unitPath('settings'));renderMain();toast('Avisos configurados.');return;
     }
@@ -783,7 +786,7 @@ async function submit(form){
     case 'rule-form': {
       const message=readMessageConfig(form.querySelector('#rule-message'));
       await api(unitPath('rules'),'POST',{...data,id:form.dataset.id||null,channel_id:data['rule-channel'],
-        template_id:message.templateId,enabled:f.has('enabled'),mapping:message.mapping,
+        template_id:message.templateId,body:message.body,enabled:f.has('enabled'),mapping:message.mapping,
         appointment_statuses:[...form.querySelectorAll('[data-rule-status]:checked')].map(input=>input.value)});
       dialog.close();await refreshData();render();toast('Rotina salva.');return;
     }

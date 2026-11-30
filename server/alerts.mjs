@@ -1,6 +1,6 @@
-import { validContextMapping } from '../public/message-contract.js';
 import { assert } from './security.mjs';
 import { localDay } from './routines.mjs';
+import { messageContent } from './message-content.mjs';
 
 const eq=value=>'eq.'+value;
 const sameInstant=(a,b)=>Number.isFinite(Date.parse(a))&&Date.parse(a)===Date.parse(b);
@@ -15,14 +15,12 @@ export function professionalAlerts({db,deliveryConfig}) {
       'Este aviso foi desativado.');
     assert(Number.isFinite(Date.parse(config.armed_at)),'Salve a configuração dos avisos antes de enviar.');
     return {channelId:settings[kind+'_channel_id'],templateId:settings[kind+'_template_id'],
-      mapping:config[kind+'_mapping']||{},armedAt:config.armed_at};
+      body:config[kind+'_body']||null,mapping:config[kind+'_mapping']||{},armedAt:config.armed_at};
   }
   async function templateFor(unitId,settings,kind){
     const value=settingsFor(settings,kind);
     const delivery=await deliveryConfig(unitId,value.channelId,value.templateId);
-    assert(delivery.channel.type==='waba'&&delivery.template,'Os avisos automáticos usam um modelo aprovado de um canal Oficial.');
-    assert(validContextMapping(kind,delivery.template.variables,value.mapping),'Preencha os campos do modelo de aviso.');
-    return value;
+    return {...value,...messageContent(kind,delivery,value)};
   }
   function professionalMatches(appointment,professionals){
     const matches=appointment.professional_id?
@@ -69,7 +67,7 @@ export function professionalAlerts({db,deliveryConfig}) {
     function row(kind,professional,settingsValue,fields,event,key){
       return {channel_id:settingsValue.channelId,template_id:settingsValue.templateId,phone:professional.phone,
         contact_id:null,rule_id:null,kind:'automatic',idempotency_key:key,
-        payload:{mapping:settingsValue.mapping,fields,professional_alert:{kind,professional_id:professional.id,
+        payload:{mapping:settingsValue.mapping,text_template:settingsValue.body,fields,professional_alert:{kind,professional_id:professional.id,
           armed_at:settingsValue.armedAt,...event}}};
     }
     if(settings.arrival_enabled){
@@ -128,7 +126,8 @@ export function professionalAlerts({db,deliveryConfig}) {
     assert(alert,'Aviso profissional inválido.');
     const settings=await one('fs_alert_settings',{unit_id:eq(unit.id)});
     const value=await templateFor(unit.id,settings,alert.kind);
-    assert(sameInstant(value.armedAt,alert.armed_at)&&value.channelId===job.channel_id&&value.templateId===job.template_id,
+    assert(sameInstant(value.armedAt,alert.armed_at)&&value.channelId===job.channel_id&&value.templateId===job.template_id&&
+      value.body===(job.payload.text_template??null),
       'A configuração deste aviso foi alterada.');
     const professional=await one('fs_professionals',{unit_id:eq(unit.id),id:eq(alert.professional_id)});
     assert(professional?.enabled&&professional.phone===job.phone,'O profissional desativou os avisos ou mudou de telefone.');

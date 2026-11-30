@@ -31,6 +31,7 @@ const contexts = {
 /** @typedef {keyof typeof contexts} MessageContext */
 /** @typedef {{key: string, label: string, example: string}} MessageField */
 export const maxParameterLength = 1024;
+export const maxTextMessageLength = 4096;
 
 /** @param {MessageContext} context @returns {MessageField[]} */
 export function messageFields(context) {
@@ -80,4 +81,30 @@ export function validParameters(variables,params) {
 /** @param {string} body @param {(key: string) => string | undefined} resolve */
 export function interpolateMessage(body,resolve) {
   return body.replace(/\{\{\s*([^{}]+?)\s*\}\}/g,(placeholder,key) => resolve(key) || placeholder);
+}
+
+export function textMessageError(context,body,columns) {
+  if(typeof body!=='string'||!body.trim()||body.length>maxTextMessageLength) {
+    return 'Escreva uma mensagem de até 4.096 caracteres.';
+  }
+  const allowed=new Set(messageFields(context).map(field=>field.key));
+  if(context==='report')for(const column of columns||[])allowed.add('column:'+column);
+  const keys=new Set();
+  const remaining=body.replace(/\{\{\s*([^{}]+?)\s*\}\}/g,(_,key)=>{keys.add(key);return ''});
+  if(remaining.includes('{{')||remaining.includes('}}')||[...keys].some(key=>!allowed.has(key))) {
+    return 'Use apenas os campos disponíveis para esta mensagem.';
+  }
+  if(context==='csat'&&!keys.has('feedback.url'))return 'Insira o link individual da pesquisa na mensagem.';
+  return '';
+}
+
+export function resolveTextMessage(body,resolve) {
+  let incomplete=false;
+  const rendered=interpolateMessage(body,key=>{
+    const value=resolve(key);
+    const text=value==null?'':String(value).trim();
+    if(!text)incomplete=true;
+    return text;
+  });
+  return !incomplete&&rendered.trim()&&rendered.length<=maxTextMessageLength?rendered:null;
 }

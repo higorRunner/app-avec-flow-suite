@@ -17,7 +17,7 @@
 | Chegada e estoque baixo | `arrival` e `stock` | Salvar avisos e validar cada configuração habilitada |
 | Envio a partir de relatório AVEC | `report` | Combinar campos do cliente com colunas do snapshot e revisar os destinatários |
 
-O canal QR Code aceita texto livre. Sua prévia usa o mesmo componente de conversa. As regras de catálogo e de autorização se aplicam no servidor conforme o canal.
+O canal QR Code aceita texto livre em envios manuais, rotinas, avisos aos profissionais e envios por relatório. Nas rotinas, nos avisos e nos relatórios, use **Campo para personalizar** e **Inserir campo** para incluir dados do contexto na mensagem. Nas pesquisas CSAT, insira o link individual da avaliação. O servidor resolve os campos antes de enviar e registra mensagens incompletas no histórico.
 
 ## Tipos, horários e execução
 

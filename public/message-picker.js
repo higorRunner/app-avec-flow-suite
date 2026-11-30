@@ -1,5 +1,5 @@
-import { h } from './ui.js';
-import { messageFields, validContextMapping, validParameters } from './message-contract.js';
+import { h, messageBubble, select, textarea } from './ui.js';
+import { interpolateMessage, maxTextMessageLength, messageFields, textMessageError, validContextMapping, validParameters } from './message-contract.js';
 
 const configurations = new WeakMap();
 
@@ -9,9 +9,9 @@ function findSelection(config) {
 
 /**
  * @typedef {{id:string,name:string,body:string,variables:string[]}} MessageTemplate
- * @typedef {{templateId:string|null,mapping:Record<string,string>,params:string[]}} MessageSelection
+ * @typedef {{templateId?:string|null,mapping?:Record<string,string>,params?:string[],body?:string}} MessageSelection
  * @typedef {{label:string,channel:HTMLSelectElement,models:(channel:string)=>MessageTemplate[],
- * reportColumns?:string[],value?:MessageSelection|null,
+ * reportColumns?:string[],value?:MessageSelection|null,isTextChannel?:(channel:string)=>boolean,
  * literal?:boolean,optional?:boolean,replacedOnChannelChange?:boolean,context:()=>import('./message-contract.js').MessageContext}} MessageConfig
  * @param {HTMLElement} host
  * @param {MessageConfig} config
@@ -25,6 +25,20 @@ export function mountMessageConfig(host, config) {
   host.addEventListener('click',async event => {
     const trigger = event.target.closest('button');
     if (!trigger || trigger.disabled) return;
+    if(trigger.hasAttribute('data-insert-message-field')){
+      const field=host.querySelector('select');
+      const editor=host.querySelector('textarea');
+      if(!field.value){field.focus();return}
+      const token='{{'+field.value+'}}';
+      if(editor.value.length-(editor.selectionEnd-editor.selectionStart)+token.length>maxTextMessageLength){
+        host.querySelector('.message-config-status').textContent='A mensagem pode ter até 4.096 caracteres.';
+        return;
+      }
+      editor.setRangeText(token,editor.selectionStart,editor.selectionEnd,'end');
+      editor.dispatchEvent(new Event('input',{bubbles:true}));
+      editor.focus();
+      return;
+    }
     trigger.disabled = true;
     trigger.setAttribute('aria-busy','true');
     trigger.removeAttribute('aria-label');
@@ -43,6 +57,12 @@ export function mountMessageConfig(host, config) {
       trigger.setAttribute('aria-label',triggerLabel(config));
     }
   });
+  host.addEventListener('input',event=>{
+    if(event.target!==host.querySelector('textarea'))return;
+    config.value={body:event.target.value};
+    host.querySelector('.message-config-status').textContent='';
+    previewText(host,config);
+  });
   paint(host,config);
 }
 
@@ -60,6 +80,18 @@ function triggerLabel(config) {
 }
 
 function paint(host,config) {
+  if(config.isTextChannel?.(config.channel.value)){
+    host.innerHTML=`<div class="stack">
+      ${textarea('Texto da mensagem',host.id+'-text',config.value?.body,'maxlength="'+maxTextMessageLength+'"')}
+      ${select('Campo para personalizar',host.id+'-field',[['','Selecione um campo'],...fieldsFor(config).map(field=>[field.key,field.label])])}
+      <div class="actions"><button type="button" class="btn small" data-insert-message-field>Inserir campo</button></div>
+      ${config.context()==='csat'?'<p class="hint">Insira o link individual da pesquisa para receber a avaliação.</p>':''}
+      <p class="hint message-config-status" role="status"></p>
+      <div class="message-picker-preview" aria-label="Prévia da mensagem" hidden></div>
+    </div>`;
+    previewText(host,config);
+    return;
+  }
   const model = findSelection(config);
   const available = config.models(config.channel.value).length;
   const problem = model && validate(config,model,config.value);
@@ -72,6 +104,14 @@ function paint(host,config) {
       <p class="hint">${h(hint)}</p><p class="hint message-config-status" role="status"></p></div>
     <button type="button" class="btn ${model && !problem ? '' : 'primary'}" aria-label="${h(triggerLabel(config))}" ${available ? '' : 'disabled'}>
       ${model ? 'Editar modelo' : 'Escolher modelo'}</button></div>`;
+}
+
+function previewText(host,config){
+  const preview=host.querySelector('.message-picker-preview');
+  const body=config.value?.body||'';
+  const examples=new Map(fieldsFor(config).map(field=>[field.key,field.example]));
+  preview.hidden=!body.trim();
+  preview.innerHTML=preview.hidden?'':messageBubble(interpolateMessage(body,key=>examples.get(key)));
 }
 
 export function refreshMessageConfig(host) {
@@ -93,6 +133,15 @@ export function readMessageConfig(host, required = true) {
   const config = configurations.get(host);
   if (!config && required) throw Error('Carregue a configuração da mensagem para continuar.');
   if (!config) return {templateId:null,mapping:{},params:[]};
+  if(config.isTextChannel?.(config.channel.value)){
+    const body=config.value?.body||'';
+    const error=required&&textMessageError(config.context(),body,config.reportColumns);
+    if(error){
+      host.querySelector('textarea').focus();
+      throw Error(error);
+    }
+    return {body,templateId:null,mapping:{},params:[]};
+  }
   const model = findSelection(config);
   const error = required && validate(config,model,config.value);
   if (error) {

@@ -1,5 +1,6 @@
-import { validContextMapping, validParameters } from '../public/message-contract.js';
+import { resolveTextMessage, validParameters } from '../public/message-contract.js';
 import { assert, phone, text, uuid } from './security.mjs';
+import { messageContent } from './message-content.mjs';
 
 const eq=value=>'eq.'+value;
 const scalar=value=>['string','number','boolean'].includes(typeof value)?String(value).trim():'';
@@ -51,16 +52,17 @@ export function reportDispatch({db,deliveryConfig}){
   }
   async function prepare(unit,user,input){
     const result=await resolve(unit,user,input);
-    const {channel,template}=await deliveryConfig(unit,uuid(input.channel_id),input.template_id);
-    assert(channel.type==='waba','Escolha um canal Oficial com modelo aprovado para o envio por relatório.');
-    assert(validContextMapping('report',template.variables,input.mapping,result.columns),
-      'Selecione uma informação para cada campo do modelo.');
+    const delivery=await deliveryConfig(unit,uuid(input.channel_id),input.template_id);
+    const {channel,template}=delivery;
+    const content=messageContent('report',delivery,input,result.columns);
     const rows=result.rows.map(row=>{
-      const params=template.variables.map(variable=>{
-        const source=input.mapping[variable];
-        return source==='customer.name'?row.name:source==='customer.phone'?row.phone||'':
-          scalar(Object.hasOwn(row.row,source.slice(7))?row.row[source.slice(7)]:null);
-      });
+      const valueFor=source=>source==='customer.name'?row.name:source==='customer.phone'?row.phone||'':
+        scalar(Object.hasOwn(row.row,source.slice(7))?row.row[source.slice(7)]:null);
+      if(content.body){
+        const message=resolveTextMessage(content.body,valueFor);
+        return {...row,message,reason:row.reason||(message?'':'Há um campo vazio ou composto, ou a mensagem ultrapassa 4.096 caracteres.')};
+      }
+      const params=template.variables.map(variable=>valueFor(content.mapping[variable]));
       const invalid=!validParameters(template.variables,params);
       return {...row,params,reason:row.reason||(invalid?'Há um campo do modelo vazio, composto ou com mais de 1.024 caracteres.':'')};
     });
@@ -68,8 +70,8 @@ export function reportDispatch({db,deliveryConfig}){
   }
   async function preview(unit,user,input){
     const result=await prepare(unit,user,input);
-    return {snapshot_id:result.snapshot.id,expires_at:result.snapshot.expires_at,body:result.template.body,
-      rows:result.rows.map(({index,name,phone,params,reason,new_contact})=>({index,name,phone,params,reason,new_contact})),
+    return {snapshot_id:result.snapshot.id,expires_at:result.snapshot.expires_at,body:result.template?.body,
+      rows:result.rows.map(({index,name,phone,params,message,reason,new_contact})=>({index,name,phone,params,message,reason,new_contact})),
       ready:result.rows.filter(row=>!row.reason).length,blocked:result.rows.filter(row=>row.reason).length};
   }
   async function enqueue(unit,user,input){
@@ -85,10 +87,14 @@ export function reportDispatch({db,deliveryConfig}){
         assert(!existing||existing.consent&&!existing.send_blocked,'O destinatário está bloqueado para envio.');
         contact=existing||(await db.insert('fs_contacts',{unit_id:unit,name:text(row.name,120),phone:row.phone,consent:true,source:'report'}))[0];
       }
-      const fields=Object.fromEntries(result.template.variables.map((key,index)=>['report.'+key,row.params[index]]));
-      jobs.push({channel_id:result.channel.id,template_id:result.template.id,contact_id:contact.id,phone:row.phone,kind:'manual',
+      const variables=result.template?.variables||[];
+      const message=result.template?{
+        fields:Object.fromEntries(variables.map((key,index)=>['report.'+key,row.params[index]])),
+        mapping:Object.fromEntries(variables.map(key=>[key,'report.'+key])),
+      }:{body:row.message};
+      jobs.push({channel_id:result.channel.id,template_id:result.template?.id||null,contact_id:contact.id,phone:row.phone,kind:'manual',
         idempotency_key:`report:${result.snapshot.id}:${row.index}:${result.channel.id}`,
-        payload:{fields,mapping:Object.fromEntries(result.template.variables.map(key=>[key,'report.'+key])),
+        payload:{...message,
           report_code:result.snapshot.report_code,report_snapshot:result.snapshot.id,report_row:row.index}});
     }
     const queued=await db.rpc('fs_enqueue',{p_unit:unit,p_rows:jobs});
